@@ -3,8 +3,9 @@
 declare(strict_types=1);
 
 /**
- * How often each worker pings its sockets, how long one may stay silent, and how often it asks
- * whether their identities still stand.
+ * The prefix of everything this application keeps and publishes for its sockets, how often
+ * each worker pings them, how long one may stay silent, and how often it asks whether their
+ * identities still stand.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
@@ -19,15 +20,21 @@ use PHPdot\Realtime\Exception\InvalidConfigurationException;
 final readonly class RealtimeConfig
 {
     /**
+     * @param string $prefix Prefix of the keys and the channel; two applications on one store must differ
      * @param int $heartbeatSeconds Seconds between two rounds of pings
      * @param int $silentAfterSeconds Seconds without a frame after which a socket is closed
      * @param int $standingSeconds Seconds between two checks of whether the sockets' identities still stand
      */
     public function __construct(
+        public string $prefix = 'rt',
         public int $heartbeatSeconds = 15,
         public int $silentAfterSeconds = 30,
         public int $standingSeconds = 30,
     ) {
+        if (preg_match('/^[A-Za-z0-9_.:-]+$/D', $prefix) !== 1) {
+            throw InvalidConfigurationException::forField('prefix', 'it must be letters, digits, ".", "_", ":" or "-"');
+        }
+
         if ($heartbeatSeconds < 1) {
             throw InvalidConfigurationException::forField('heartbeatSeconds', 'it must be at least 1');
         }

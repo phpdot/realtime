@@ -33,20 +33,39 @@ composer require phpdot/realtime
 
 ## Usage
 
-`realtime` carries no DI attributes on purpose — you bind the seam in your application. The `Hub` reaches
-clients through `ConnectionSenderInterface` (implemented by your server's connection registry), and the
-`Adapter`/`Hub` must be resolved **once at bootstrap**, before the server forks workers, because
-`Swoole\Table` is shared memory only when created pre-fork:
+With `phpdot/package`, `phpdot/server` and `phpdot/redis` installed there is nothing to wire: the
+package's `di.php` builds the Redis adapter, the relay subscriber, the cluster maintenance and the
+`Hub`, and its server listeners start the relay, the maintenance, the socket heartbeat and the
+standing check. The application sets one file:
 
 ```php
-use PHPdot\Contracts\Server\ConnectionSenderInterface;
-use PHPdot\Realtime\Adapter\TableAdapter;
-use PHPdot\Realtime\Contract\Adapter;
-use PHPdot\Realtime\Hub;
+// config/realtime.php
+return ['prefix' => 'chat:rt'];
+```
 
-ConnectionSenderInterface::class => fn ($c) => $c->get(ConnectionRegistry::class),
-Adapter::class => fn ($c) => new TableAdapter($c->get(ConnectionSenderInterface::class)),
-Hub::class     => fn ($c) => new Hub($c->get(Adapter::class), $c->get(ConnectionSenderInterface::class)),
+and adds `vendor/phpdot/realtime/src/Bridge` to the directories the server's listeners are
+discovered in.
+
+- **The node id** is the server's cluster identity (`ServerConfig::$nodeId`, or `hostname:port`)
+  followed by the server's `BootId`. Every worker of one start must be the same node, so the
+  application binds the `BootId` **instance** before the workers fork, as phpdot/server
+  describes.
+- **A process that holds no sockets** — a console command, a queue worker — gets the same
+  `Hub` and can only publish: every worker then delivers to its own sockets. It never registers
+  as a node and never subscribes to the relay. A worker is told it is one when it starts
+  (`Bridge\WorkerSockets`), and from then on reaches its sockets through the server.
+- **To change any of it**, bind the same id in the application: its definitions load after the
+  package's. A single-node application binds `Adapter::class` to a `TableAdapter`, created
+  before the fork because `Swoole\Table` is shared memory only then:
+
+```php
+Adapter::class => singleton(fn ($c) => new TableAdapter($c->get(ProcessSender::class))),
+```
+
+Standalone, the two seams are the `Adapter` and a `ConnectionSenderInterface`:
+
+```php
+$hub = new Hub(new TableAdapter($sender), $sender);
 ```
 
 The `Hub` is the `io`: it owns the fd → `Socket` map, `onConnection`, `everyone`, `to`/`except`/`direct`,

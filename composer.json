@@ -66,6 +66,6 @@
     "suggest": {
         "phpdot/server": "Auto-starts the cluster relay and membership maintenance as ServerListeners (the Bridge classes); without it the host starts them itself.",
         "phpdot/redis": "The Bridge adapters run the relay and maintenance over phpdot/redis connections (guarded at runtime); any client implementing the two ports works.",
-        "phpdot/container": "Autowires the singleton listener halves (the attributes stay inert until reflected)."
+        "phpdot/container": "Autowires the singleton listener halves and loads di.php, the package's wiring over phpdot/server and phpdot/redis (the attributes and the file stay inert until read)."
     }
 }
