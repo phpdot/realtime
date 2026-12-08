@@ -49,10 +49,25 @@ Adapter::class => fn ($c) => new TableAdapter($c->get(ConnectionSenderInterface:
 Hub::class     => fn ($c) => new Hub($c->get(Adapter::class), $c->get(ConnectionSenderInterface::class)),
 ```
 
-The `Hub` is the `io`: it owns the fd → `Socket` map, `onConnection`, `emit`, `to`/`except`/`direct`,
+The `Hub` is the `io`: it owns the fd → `Socket` map, `onConnection`, `everyone`, `to`/`except`/`direct`,
 `room()`, and the transport lifecycle (`handleOpen` / `handleMessage` / `handleClose`). Each `Socket`
 exposes the per-connection API (`emit`, `broadcast`, `join`/`leave`, `on`, `disconnect`), and
 `RoomFacade` answers presence queries (`members()`, `count()`).
+
+### Rooms and who a broadcast reaches
+
+```php
+use PHPdot\Realtime\Room;
+
+$hub->to(Room::of('u', $userId))->emit('row.changed', $row);
+$hub->to(...$rooms)->except($fd)->emit('typing', $who);
+$hub->everyone()->emit('maintenance', $notice);
+```
+
+- `Room::of()` joins its parts with colons and refuses a part that is empty or holds a colon or
+  whitespace, so a value placed in a room name can never spell another room.
+- **A broadcast that names no room throws `EmptyAudienceException`.** Reaching everyone is
+  asked for by name, with `everyone()`; an empty list of rooms is never read as "all".
 
 ### Single node vs cluster
 

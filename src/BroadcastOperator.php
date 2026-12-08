@@ -23,6 +23,7 @@ declare(strict_types=1);
 namespace PHPdot\Realtime;
 
 use PHPdot\Realtime\Contract\Adapter;
+use PHPdot\Realtime\Exception\EmptyAudienceException;
 
 final class BroadcastOperator
 {
@@ -40,6 +41,8 @@ final class BroadcastOperator
      * Direct target fd (set by direct(); bypasses rooms).
      */
     private int|null $targetFd = null;
+
+    private bool $everyone = false;
 
     /**
      * A fluent operator that targets rooms or sockets and emits an event to them.
@@ -95,6 +98,18 @@ final class BroadcastOperator
     }
 
     /**
+     * Targets every connected socket. Without this, or a room, emit() refuses to send.
+     *
+     * @return static
+     */
+    public function everyone(): static
+    {
+        $this->everyone = true;
+
+        return $this;
+    }
+
+    /**
      * Terminal: encode the JSON frame, resolve targets, dispatch via adapter.
      *
      * @param string $event The event name (e.g., 'chat.message').
@@ -110,6 +125,10 @@ final class BroadcastOperator
             $this->adapter->send($this->targetFd, $frame);
 
             return;
+        }
+
+        if ($this->rooms === [] && !$this->everyone) {
+            throw EmptyAudienceException::for($event);
         }
 
         $this->adapter->broadcast($frame, $this->rooms, $this->exceptFds);

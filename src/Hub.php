@@ -251,16 +251,14 @@ final class Hub
     }
 
     /**
-     * Broadcast to ALL connected WS clients.
+     * Targets every connected socket, on every node. Everyone is never the default: a
+     * broadcast that names no room is refused.
      *
-     * @param string $event
-     * @param mixed $payload
-     *
-     * @return void
+     * @return BroadcastOperator
      */
-    public function emit(string $event, mixed $payload = null): void
+    public function everyone(): BroadcastOperator
     {
-        $this->adapter->broadcast(Event::encode($event, $payload), [], []);
+        return (new BroadcastOperator($this->adapter))->everyone();
     }
 
     /**

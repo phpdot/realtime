@@ -134,7 +134,7 @@ final class Socket
      */
     public function broadcast(): BroadcastOperator
     {
-        return (new BroadcastOperator($this->adapter()))->addExcept($this->fd);
+        return (new BroadcastOperator($this->adapter()))->everyone()->addExcept($this->fd);
     }
 
     /**

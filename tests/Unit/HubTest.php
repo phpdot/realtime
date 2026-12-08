@@ -107,7 +107,7 @@ final class HubTest extends TestCase
         $this->open(2);
         $this->open(3);
 
-        $this->hub->emit('global', ['v' => 1]);
+        $this->hub->everyone()->emit('global', ['v' => 1]);
 
         foreach ([1, 2, 3] as $fd) {
             self::assertContains('global', $this->sender->eventNamesTo($fd));
