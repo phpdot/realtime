@@ -108,6 +108,21 @@ separate from anything other sockets can see about it. `TableAdapter` keeps them
 connection's row (`tagsBytes`, 1024 by default — fifteen tags) and refuses one more rather than
 lose them; `RedisAdapter` keeps them in each worker's memory and relays the close.
 
+### Silent sockets
+
+A laptop asleep or a dropped network leaves a half-open connection. With `phpdot/server`,
+`Bridge\SocketHeartbeat` runs in every worker with no code in the host: every
+`heartbeatSeconds` it pings the worker's sockets and closes those silent for
+`silentAfterSeconds` (code 1001).
+
+```php
+// config/realtime.php
+return ['heartbeatSeconds' => 15, 'silentAfterSeconds' => 30];
+```
+
+Both values are the defaults. Add `vendor/phpdot/realtime/src/Bridge` to the directories the
+server's listeners are discovered in.
+
 ### Single node vs cluster
 
 `TableAdapter` coordinates rooms and presence across the workers of one instance through a `Swoole\Table`.
