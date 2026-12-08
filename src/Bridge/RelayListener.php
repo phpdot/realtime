@@ -51,7 +51,7 @@ final class RelayListener
             return;
         }
 
-        if (!$this->container->has(Adapter::class) || !$this->container->get(Adapter::class) instanceof RedisAdapter) {
+        if ($this->container->has(Adapter::class) && !$this->container->get(Adapter::class) instanceof RedisAdapter) {
             return;
         }
 
