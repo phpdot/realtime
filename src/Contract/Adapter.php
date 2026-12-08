@@ -96,15 +96,6 @@ interface Adapter
     public function userOf(int $fd): null|array;
 
     /**
-     * Get all fds belonging to a userId.
-     *
-     * @param string $userId
-     *
-     * @return list<int>
-     */
-    public function fdsOfUser(string $userId): array;
-
-    /**
      * Get the rooms an fd belongs to.
      *
      * @param int $fd
@@ -114,14 +105,32 @@ interface Adapter
     public function roomsOf(int $fd): array;
 
     /**
-     * Force-disconnect EVERY connection belonging to a userId, across the whole cluster (all
-     * nodes, all workers) — e.g. on logout / session revocation. Single-node adapters disconnect
-     * locally; multi-node adapters relay the revoke so a user's connections on other nodes are
-     * dropped too. Each disconnected socket unwinds through the transport's normal close path.
+     * Tags a connection so it can be found and closed later.
      *
-     * @param string $userId
+     * @param int $fd
+     * @param string $tag A hash from {@see \PHPdot\Realtime\Tag::of()}, never a raw value
      *
      * @return void
      */
-    public function disconnectUser(string $userId): void;
+    public function tag(int $fd, string $tag): void;
+
+    /**
+     * The connections this process can reach that carry a tag.
+     *
+     * @param string $tag
+     *
+     * @return list<int>
+     */
+    public function tagged(string $tag): array;
+
+    /**
+     * Closes every connection that carries a tag, on every node.
+     *
+     * @param string $tag
+     * @param int $code
+     * @param string $reason
+     *
+     * @return void
+     */
+    public function closeTagged(string $tag, int $code, string $reason): void;
 }

@@ -71,6 +71,20 @@ $hub->everyone()->emit('maintenance', $notice);
   That holds after `everyone()` and for `$socket->broadcast()` too: once `to()` is called, an
   empty list is refused.
 
+### Closing sockets later: tags
+
+```php
+$socket->tag('session', $sessionId);                     // when the socket opens
+$hub->closeTagged('session', $sessionId, 4401, 'signed out');   // sign-out, on every node
+$hub->closeTagged('guest', $room);                       // a room stops admitting guests
+```
+
+A tag is kept only as the sha256 of `kind|value`: the value — a session id — is never stored,
+never names a key, and never travels on the relay. A socket may carry several tags; they are
+separate from anything other sockets can see about it. `TableAdapter` keeps them on the
+connection's row (`tagsBytes`, 1024 by default — fifteen tags) and refuses one more rather than
+lose them; `RedisAdapter` keeps them in each worker's memory and relays the close.
+
 ### Single node vs cluster
 
 `TableAdapter` coordinates rooms and presence across the workers of one instance through a `Swoole\Table`.

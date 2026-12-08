@@ -23,6 +23,7 @@ use Closure;
 use PHPdot\Contracts\Server\ConnectionSenderInterface;
 use PHPdot\Realtime\Contract\Adapter;
 use Psr\Http\Message\ServerRequestInterface;
+use SensitiveParameter;
 
 final class Hub
 {
@@ -297,17 +298,19 @@ final class Hub
     }
 
     /**
-     * Force-disconnect every socket belonging to a user, CLUSTER-WIDE (all nodes). The adapter
-     * relays the revoke: single-node drops local fds directly; multi-node publishes so a user's
-     * connections on other nodes are dropped too. Used for logout / session revocation.
+     * Closes every socket tagged with this kind and value, on every node: a session that
+     * signed out, the guests of a room that closed.
      *
-     * @param string $userId
+     * @param string $kind
+     * @param string $value
+     * @param int $code
+     * @param string $reason
      *
      * @return void
      */
-    public function disconnectUser(string $userId): void
+    public function closeTagged(string $kind, #[SensitiveParameter] string $value, int $code = 1000, string $reason = 'closed'): void
     {
-        $this->adapter->disconnectUser($userId);
+        $this->adapter->closeTagged(Tag::of($kind, $value), $code, $reason);
     }
 
     /**

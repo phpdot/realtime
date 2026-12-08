@@ -73,7 +73,6 @@ final class RedisReaperTest extends TestCase
         self::assertSame(1, $reaped);
         self::assertArrayNotHasKey('rt:conn:dead-node:5', $this->redis->hashes, 'conn key gone');
         self::assertArrayNotHasKey('dead-node:5', $this->redis->hashes['rt:room:room'] ?? [], 'room field gone');
-        self::assertNotContains('dead-node:5', $this->redis->sets['rt:user:u1'] ?? [], 'user member gone');
         self::assertArrayNotHasKey('rt:nodeconns:dead-node', $this->redis->sets, 'conn index gone');
         self::assertNotContains('dead-node', $this->redis->sets['rt:nodes'] ?? [], 'deregistered');
     }
@@ -88,7 +87,6 @@ final class RedisReaperTest extends TestCase
         self::assertArrayNotHasKey('dead-node:9', $this->redis->hashes['rt:room:a'] ?? []);
         self::assertArrayNotHasKey('dead-node:9', $this->redis->hashes['rt:room:b'] ?? []);
         self::assertArrayNotHasKey('dead-node:9', $this->redis->hashes['rt:room:c'] ?? []);
-        self::assertNotContains('dead-node:9', $this->redis->sets['rt:user:u9'] ?? []);
     }
 
     #[Test]

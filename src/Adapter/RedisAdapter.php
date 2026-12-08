@@ -10,9 +10,8 @@ declare(strict_types=1);
  * only push to its own fds). Connections are identified globally as "{nodeId}:{fd}".
  *
  * Redis key schema (prefix default "rt"):
- * - {p}:conn:{node}:{fd}  HASH {rooms(json), userId, userData}  — one per connection
+ * - {p}:conn:{node}:{fd}  HASH {rooms(json), userData}          — one per connection
  * - {p}:room:{room}       HASH {"{node}:{fd}" => userJson}      — room membership + roster
- * - {p}:user:{userId}     SET  {"{node}:{fd}"}                  — a user's connections
  * - {p}:broadcast         pub/sub channel                       — the broadcast relay
  * - {p}:nodes             SET  {nodeId}                         — cluster node registry
  * - {p}:node:{node}       string, TTL                          — a node's liveness heartbeat
@@ -25,7 +24,8 @@ declare(strict_types=1);
  * so {@see heartbeatNode()} + {@see reap()} publish per-node liveness and reap the
  * membership of nodes whose heartbeat has expired — see those methods. count() uses HLEN
  * (O(1)) for the common single-room case. Still open: a members() roster cap for very
- * large rooms, and cross-node one-to-one routing (direct/disconnectUser).
+ * large rooms, and cross-node one-to-one routing (direct). Tags are never written to Redis:
+ * each worker keeps the tags of its own connections in memory, and closing a tag is relayed.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
@@ -46,9 +46,23 @@ final class RedisAdapter implements MultiNodeAdapter
     private const int REAP_BATCH = 500;
 
     /**
-     * Pub/sub envelope kind: revoke a user's connections cluster-wide (vs. a normal message relay).
+     * Pub/sub envelope kind: close the connections that carry a tag, cluster-wide (vs. a normal message relay).
      */
-    private const string KIND_DISCONNECT_USER = 'disconnect-user';
+    private const string KIND_CLOSE_TAGGED = 'close-tagged';
+
+    /**
+     * The tags of THIS worker's connections, by tag. Kept in memory only.
+     *
+     * @var array<string, array<int, true>>
+     */
+    private array $localTags = [];
+
+    /**
+     * The same, by connection — what to forget when it closes.
+     *
+     * @var array<int, list<string>>
+     */
+    private array $tagsOfFd = [];
 
     /**
      * Every local fd owned by THIS worker — the target set for a global broadcast.
@@ -97,25 +111,17 @@ final class RedisAdapter implements MultiNodeAdapter
         $current = $this->decodeStringList($conn['rooms'] ?? '');
         $merged = array_values(array_unique([...$current, ...$rooms]));
 
-        $userId = $conn['userId'] ?? '';
         $userData = $conn['userData'] ?? '';
         if ($user !== null) {
-            $rawId = $user['id'] ?? '';
-            $userId = is_scalar($rawId) ? (string) $rawId : '';
             $userData = json_encode($user, JSON_THROW_ON_ERROR);
         }
 
         $redis->hSet($connKey, 'rooms', json_encode($merged, JSON_THROW_ON_ERROR));
-        $redis->hSet($connKey, 'userId', $userId);
         $redis->hSet($connKey, 'userData', $userData);
 
         $memberUser = $userData !== '' ? $userData : 'null';
         foreach ($rooms as $room) {
             $redis->hSet($this->roomKey($room), $member, $memberUser);
-        }
-
-        if ($userId !== '') {
-            $redis->sAdd($this->userKey($userId), $member);
         }
 
         $redis->sAdd($this->nodeConnsKey($this->nodeId), (string) $fd);
@@ -155,6 +161,8 @@ final class RedisAdapter implements MultiNodeAdapter
         $connKey = $this->connKey($fd);
         $conn = $redis->hGetAll($connKey);
 
+        $this->forgetTags($fd);
+
         if ($conn === []) {
             return;
         }
@@ -165,11 +173,6 @@ final class RedisAdapter implements MultiNodeAdapter
             if (($this->localRooms[$room] ?? []) === []) {
                 unset($this->localRooms[$room]);
             }
-        }
-
-        $userId = $conn['userId'] ?? '';
-        if ($userId !== '') {
-            $redis->sRem($this->userKey($userId), $member);
         }
 
         $redis->del($connKey);
@@ -187,12 +190,29 @@ final class RedisAdapter implements MultiNodeAdapter
         ], JSON_THROW_ON_ERROR));
     }
 
-    public function disconnectUser(string $userId): void
+    public function tag(int $fd, string $tag): void
+    {
+        if (isset($this->localTags[$tag][$fd])) {
+            return;
+        }
+
+        $this->localTags[$tag][$fd] = true;
+        $this->tagsOfFd[$fd][] = $tag;
+    }
+
+    public function tagged(string $tag): array
+    {
+        return array_keys($this->localTags[$tag] ?? []);
+    }
+
+    public function closeTagged(string $tag, int $code, string $reason): void
     {
         $this->redis()->publish($this->broadcastChannel(), json_encode([
             'node' => $this->nodeId,
-            'kind' => self::KIND_DISCONNECT_USER,
-            'user' => $userId,
+            'kind' => self::KIND_CLOSE_TAGGED,
+            'tag' => $tag,
+            'code' => $code,
+            'reason' => $reason,
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -228,13 +248,14 @@ final class RedisAdapter implements MultiNodeAdapter
             return;
         }
 
-        if (($decoded['kind'] ?? null) === self::KIND_DISCONNECT_USER) {
-            $userId = $decoded['user'] ?? null;
-            if (is_string($userId)) {
-                foreach ($this->fdsOfUser($userId) as $fd) {
-                    if (isset($this->localFds[$fd])) {
-                        $this->sender->disconnect($fd, 1000, 'session revoked');
-                    }
+        if (($decoded['kind'] ?? null) === self::KIND_CLOSE_TAGGED) {
+            $tag = $decoded['tag'] ?? null;
+            $code = $decoded['code'] ?? null;
+            $reason = $decoded['reason'] ?? null;
+
+            if (is_string($tag) && is_int($code) && is_string($reason)) {
+                foreach ($this->tagged($tag) as $fd) {
+                    $this->sender->disconnect($fd, $code, $reason);
                 }
             }
 
@@ -312,18 +333,6 @@ final class RedisAdapter implements MultiNodeAdapter
         $decoded = json_decode($userData, true);
 
         return is_array($decoded) ? $decoded : null;
-    }
-
-    public function fdsOfUser(string $userId): array
-    {
-        $fds = [];
-        foreach ($this->redis()->sMembers($this->userKey($userId)) as $member) {
-            if ($this->nodeOf($member) === $this->nodeId) {
-                $fds[] = $this->fdOf($member);
-            }
-        }
-
-        return $fds;
     }
 
     public function roomsOf(int $fd): array
@@ -425,9 +434,8 @@ final class RedisAdapter implements MultiNodeAdapter
      *
      * A false reap (a live node whose liveness lapsed on a Redis/network blip) is bounded:
      * ROOM-BROADCAST delivery survives (deliver() fans out from the per-worker in-memory
-     * index, which this never touches), but USER-TARGETED ops (fdsOfUser, and any
-     * direct-to-user/disconnectUser built on it) read Redis and go blind to that node's
-     * users until they rejoin. A generous TTL and the under-lock re-check keep it rare.
+     * index, which this never touches), but what reads Redis (members(), count()) goes blind to that
+     * node's connections until they rejoin. A generous TTL and the under-lock re-check keep it rare.
      *
      * @param Closure(): void|null $yield Called between batches to pace Redis under a huge dead node.
      *
@@ -494,11 +502,6 @@ final class RedisAdapter implements MultiNodeAdapter
 
             foreach ($this->decodeStringList($conn['rooms'] ?? '') as $room) {
                 $redis->hDel($this->roomKey($room), $member);
-            }
-
-            $userId = $conn['userId'] ?? '';
-            if ($userId !== '') {
-                $redis->sRem($this->userKey($userId), $member);
             }
 
             $redis->del($connKey);
@@ -606,20 +609,6 @@ final class RedisAdapter implements MultiNodeAdapter
     }
 
     /**
-     * Node of.
-     *
-     * @param string $member
-     *
-     * @return string
-     */
-    private function nodeOf(string $member): string
-    {
-        $pos = strrpos($member, ':');
-
-        return $pos === false ? '' : substr($member, 0, $pos);
-    }
-
-    /**
      * Fd of.
      *
      * @param string $member
@@ -658,15 +647,23 @@ final class RedisAdapter implements MultiNodeAdapter
     }
 
     /**
-     * User key.
+     * Drops what this worker remembers of a connection's tags.
      *
-     * @param string $userId
+     * @param int $fd
      *
-     * @return string
+     * @return void
      */
-    private function userKey(string $userId): string
+    private function forgetTags(int $fd): void
     {
-        return $this->prefix . ':user:' . $userId;
+        foreach ($this->tagsOfFd[$fd] ?? [] as $tag) {
+            unset($this->localTags[$tag][$fd]);
+
+            if (($this->localTags[$tag] ?? []) === []) {
+                unset($this->localTags[$tag]);
+            }
+        }
+
+        unset($this->tagsOfFd[$fd]);
     }
 
     /**

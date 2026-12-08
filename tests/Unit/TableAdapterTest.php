@@ -36,7 +36,6 @@ final class TableAdapterTest extends TestCase
 
         self::assertSame(['room'], $this->adapter->roomsOf(1));
         self::assertSame(['id' => 'u1', 'name' => 'A'], $this->adapter->userOf(1));
-        self::assertSame([1], $this->adapter->fdsOfUser('u1'));
         self::assertSame(1, $this->adapter->count(['room']));
     }
 
@@ -97,7 +96,6 @@ final class TableAdapterTest extends TestCase
 
         self::assertSame([], $this->adapter->roomsOf(1));
         self::assertNull($this->adapter->userOf(1));
-        self::assertSame([], $this->adapter->fdsOfUser('u1'));
         self::assertSame(0, $this->adapter->count(['room']));
     }
 }

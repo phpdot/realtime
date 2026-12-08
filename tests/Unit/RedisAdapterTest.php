@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Locks the RedisAdapter contract: membership/identity live in Redis (global,
  * cross-node), broadcasts RELAY over pub/sub (publish-only — no direct push), and the
- * per-fd operations that must stay local (fdsOfUser) only surface THIS node's fds.
+ * per-fd operations stay local to THIS node's fds.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
@@ -40,7 +40,6 @@ final class RedisAdapterTest extends TestCase
 
         self::assertSame(['room'], $this->adapter->roomsOf(1));
         self::assertSame(['id' => 'u1', 'name' => 'A'], $this->adapter->userOf(1));
-        self::assertSame([1], $this->adapter->fdsOfUser('u1'));
         self::assertSame(1, $this->adapter->count(['room']));
     }
 
@@ -101,17 +100,6 @@ final class RedisAdapterTest extends TestCase
     }
 
     #[Test]
-    public function fdsOfUserReturnsOnlyThisNodesFds(): void
-    {
-        // Same user connected on this node (fd 5) and on another node (fd 7). A node can
-        // only push to its own fds, so fdsOfUser must hide the remote one.
-        $this->adapter->add(5, [], ['id' => 'u1']);
-        $this->redis->sAdd('rt:user:u1', 'nodeB:7');
-
-        self::assertSame([5], $this->adapter->fdsOfUser('u1'));
-    }
-
-    #[Test]
     public function delRemovesFromRoomButKeepsTheConnection(): void
     {
         $this->adapter->add(1, ['a', 'b']);
@@ -132,7 +120,6 @@ final class RedisAdapterTest extends TestCase
 
         self::assertSame([], $this->adapter->roomsOf(1));
         self::assertNull($this->adapter->userOf(1));
-        self::assertSame([], $this->adapter->fdsOfUser('u1'));
         self::assertSame(0, $this->adapter->count(['room']));
     }
 
@@ -267,27 +254,6 @@ final class RedisAdapterTest extends TestCase
         self::assertTrue($byId['nodeA']['reporting']);
         self::assertFalse($byId['nodeC']['reporting']);
         self::assertNull($byId['nodeC']['stats']);
-    }
-
-    #[Test]
-    public function disconnectUserPublishesARevokeThatDropsOnlyThisNodesFdsForTheUser(): void
-    {
-        // nodeA owns fd 5 for user u1; a peer node (nodeB) owns fd 7 for the same user.
-        $this->adapter->add(5, ['room'], ['id' => 'u1']);
-        $this->redis->sAdd('rt:user:u1', 'nodeB:7');
-
-        $this->adapter->disconnectUser('u1');
-
-        // disconnectUser only PUBLISHES — the actual disconnect happens when each node delivers it.
-        self::assertNotEmpty($this->redis->published, 'revoke is published cluster-wide');
-        self::assertSame([], $this->sender->disconnected, 'no synchronous local disconnect');
-
-        // Delivering the revoke on THIS node drops the fds THIS node owns for the user, not a peer's.
-        $this->adapter->deliver($this->redis->published[array_key_last($this->redis->published)]['message']);
-
-        $fds = array_column($this->sender->disconnected, 'fd');
-        self::assertContains(5, $fds, "this node's fd for the user is disconnected");
-        self::assertNotContains(7, $fds, "a peer node's fd is NOT disconnected here (node-local)");
     }
 
     /**

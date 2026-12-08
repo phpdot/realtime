@@ -15,6 +15,7 @@ use Closure;
 use PHPdot\Contracts\Realtime\SocketIdentity;
 use PHPdot\Realtime\Contract\Adapter;
 use Psr\Http\Message\ServerRequestInterface;
+use SensitiveParameter;
 
 final class Socket
 {
@@ -102,6 +103,20 @@ final class Socket
     public function identity(): SocketIdentity|null
     {
         return $this->identity;
+    }
+
+    /**
+     * Tags this socket so it can be closed later with {@see Hub::closeTagged()}. Only a hash
+     * of the kind and value is kept.
+     *
+     * @param string $kind
+     * @param string $value
+     *
+     * @return void
+     */
+    public function tag(string $kind, #[SensitiveParameter] string $value): void
+    {
+        $this->adapter()->tag($this->fd, Tag::of($kind, $value));
     }
 
     /**

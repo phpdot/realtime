@@ -207,20 +207,6 @@ final class HubTest extends TestCase
     }
 
     #[Test]
-    public function disconnectUserClosesEveryFdOfThatUser(): void
-    {
-        $this->open(1)->setUser(['id' => 'u1']);
-        $this->open(2)->setUser(['id' => 'u1']); // same user, second device
-        $this->open(3)->setUser(['id' => 'other']);
-
-        $this->hub->disconnectUser('u1');
-
-        $closedFds = array_map(static fn(array $d): int => $d['fd'], $this->sender->disconnected);
-        sort($closedFds);
-        self::assertSame([1, 2], $closedFds);
-    }
-
-    #[Test]
     public function roomFacadeReportsMembersAndCount(): void
     {
         $this->joinRoom(1, 'u1');
