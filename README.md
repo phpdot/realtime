@@ -123,6 +123,26 @@ return ['heartbeatSeconds' => 15, 'silentAfterSeconds' => 30];
 Both values are the defaults. Add `vendor/phpdot/realtime/src/Bridge` to the directories the
 server's listeners are discovered in.
 
+### Sessions that ended on their own
+
+A sign-out closes its sockets at once with a tag. For what nothing announces — a session that
+expired, an account disabled elsewhere — bind `PHPdot\Contracts\Realtime\SocketStandingInterface`
+and `Bridge\SocketStandingCheck` asks it every `standingSeconds` (30), once per worker with every
+identity together, and closes the sockets of the ids it returns with code 4401:
+
+```php
+final readonly class SessionsStanding implements SocketStandingInterface
+{
+    public function revoked(array $identities): array
+    {
+        // one query for all of them; return the ids no longer allowed
+    }
+}
+```
+
+With nothing bound the check never runs. A round that throws closes nobody and is logged as
+`realtime.standing_failed` when a tracer is bound.
+
 ### Single node vs cluster
 
 `TableAdapter` coordinates rooms and presence across the workers of one instance through a `Swoole\Table`.

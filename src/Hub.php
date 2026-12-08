@@ -20,6 +20,7 @@ declare(strict_types=1);
 namespace PHPdot\Realtime;
 
 use Closure;
+use PHPdot\Contracts\Realtime\SocketStandingInterface;
 use PHPdot\Contracts\Server\ConnectionSenderInterface;
 use PHPdot\Realtime\Contract\Adapter;
 use Psr\Http\Message\ServerRequestInterface;
@@ -286,6 +287,51 @@ final class Hub
     public function localSockets(): array
     {
         return array_values($this->sockets);
+    }
+
+    /**
+     * Asks which of this worker's socket identities are no longer allowed — all of them in one
+     * question — and closes the sockets of those that are not. Sockets nobody identified are
+     * neither asked about nor closed.
+     *
+     * @param SocketStandingInterface $standing
+     * @param int $code
+     * @param string $reason
+     *
+     * @return int How many sockets were closed
+     */
+    public function closeRevoked(SocketStandingInterface $standing, int $code = 4401, string $reason = 'standing ended'): int
+    {
+        $identities = [];
+        $fdsOf = [];
+
+        foreach ($this->sockets as $fd => $socket) {
+            $identity = $socket->identity();
+
+            if ($identity === null || $identity->id === '') {
+                continue;
+            }
+
+            $fdsOf[$identity->id][] = $fd;
+
+            $identities[$identity->id . "\0" . json_encode($identity->attributes, JSON_THROW_ON_ERROR)] = $identity;
+        }
+
+        if ($identities === []) {
+            return 0;
+        }
+
+        $closed = 0;
+
+        foreach (array_unique($standing->revoked(array_values($identities))) as $id) {
+            foreach ($fdsOf[$id] ?? [] as $fd) {
+                if ($this->sender->disconnect($fd, $code, $reason)) {
+                    $closed++;
+                }
+            }
+        }
+
+        return $closed;
     }
 
     /**
