@@ -18,15 +18,16 @@ namespace PHPdot\Realtime\Contract;
 interface Adapter
 {
     /**
-     * Add an fd to room(s), optionally recording user identity.
+     * Add an fd to room(s). A room only records who is in it; what a connection shows is kept
+     * once, on the connection ({@see self::show()}).
      *
      * @param list<string> $rooms Room names.
-     * @param array<string, mixed>|null $user User identity {id, name, ...} (for presence).
      * @param int $fd
+     * @param bool $seen Whether the connection is seen in these rooms (presence), or only listens.
      *
      * @return void
      */
-    public function add(int $fd, array $rooms, null|array $user = null): void;
+    public function add(int $fd, array $rooms, bool $seen = false): void;
 
     /**
      * Remove an fd from room(s).
@@ -73,7 +74,7 @@ interface Adapter
      *
      * @param list<string> $rooms Room names.
      *
-     * @return list<array{fd: int, user: array<mixed, mixed>|null}>
+     * @return list<array{fd: int, presence: array<mixed, mixed>|null}>
      */
     public function members(array $rooms): array;
 
@@ -87,13 +88,34 @@ interface Adapter
     public function count(array $rooms): int;
 
     /**
-     * Get the user identity for an fd (null if unknown or not authenticated).
+     * Keeps what a connection shows to the rooms it is seen in, replacing what it showed before.
+     *
+     * @param int $fd
+     * @param array<mixed, mixed> $presence
+     *
+     * @throws \PHPdot\Realtime\Exception\InvalidPresenceException When the connection is not held or it cannot be kept
+     *
+     * @return void
+     */
+    public function show(int $fd, array $presence): void;
+
+    /**
+     * What a connection shows (null if unknown or it shows nothing).
      *
      * @param int $fd
      *
      * @return array<mixed, mixed>|null
      */
-    public function userOf(int $fd): null|array;
+    public function presenceOf(int $fd): null|array;
+
+    /**
+     * The rooms a connection is seen in — a subset of {@see self::roomsOf()}.
+     *
+     * @param int $fd
+     *
+     * @return list<string>
+     */
+    public function seenIn(int $fd): array;
 
     /**
      * Get the rooms an fd belongs to.

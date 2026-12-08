@@ -71,6 +71,29 @@ $hub->everyone()->emit('maintenance', $notice);
   That holds after `everyone()` and for `$socket->broadcast()` too: once `to()` is called, an
   empty list is refused.
 
+### Presence
+
+```php
+$socket->presence(['member' => $memberId, 'away' => false]);   // what others may see
+$socket->join(Room::of('posts', $postId));                     // seen here
+$socket->subscribe(Room::of('u', $userId));                    // only listening
+$socket->presence(['away' => true]);                           // merged, and the rooms are told
+```
+
+Nothing is shown unless the application says so: presence is an array it fills, with no required
+key, and it is separate from the socket's identity and tags. It is kept once, on the connection —
+a room records only who is in it — so an update is what every room reads from then on.
+
+| The room hears | When | Data |
+|---|---|---|
+| `presence:here` | sent to the socket that joins | `{members: [presence, …], room}` |
+| `presence:joined` | a socket joins | `{presence, fd, room}` |
+| `presence:updated` | a socket seen in the room changes what it shows | `{presence, fd, room}` |
+| `presence:left` | it leaves, closes, or its node dies | `{presence, fd, room}` |
+
+`$hub->room($name)->members()` reads who is in a room, across nodes, with what each shows now.
+`TableAdapter` keeps `presenceBytes` (1024) per connection and refuses more.
+
 ### Closing sockets later: tags
 
 ```php

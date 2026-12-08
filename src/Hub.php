@@ -38,15 +38,6 @@ final class Hub
     private array $onConnectionHandlers = [];
 
     /**
-     * fd → rooms it joined WITH presence (via join()). Silent pub/sub subscriptions
-     * (subscribe()) are deliberately absent, so close() emits presence:left ONLY for
-     * these. Per-worker, same locality as $sockets (an fd's open/close share a worker).
-     *
-     * @var array<int, list<string>>
-     */
-    private array $presenceRooms = [];
-
-    /**
      * fd → last time (microtime) a frame was received FROM the client. Refreshed on
      * every inbound frame (incl. PONGs via touch()); heartbeat() reaps fds idle past
      * the timeout. Per-worker, same locality as $sockets.
@@ -139,11 +130,11 @@ final class Hub
             $socket->fireDisconnect();
         }
 
-        $user = $this->adapter->userOf($fd);
+        $presence = $this->adapter->presenceOf($fd);
 
-        foreach ($this->presenceRooms[$fd] ?? [] as $room) {
+        foreach ($this->adapter->seenIn($fd) as $room) {
             $this->adapter->broadcast(
-                Event::encode('presence:left', ['user' => $user, 'fd' => $fd, 'room' => $room]),
+                Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
                 [$room],
                 [$fd],
             );
@@ -151,7 +142,7 @@ final class Hub
 
         $this->adapter->delAll($fd);
 
-        unset($this->presenceRooms[$fd], $this->lastSeen[$fd], $this->sockets[$fd]);
+        unset($this->lastSeen[$fd], $this->sockets[$fd]);
     }
 
     /**
@@ -314,47 +305,42 @@ final class Hub
     }
 
     /**
-     * Join an fd to rooms + fire presence events.
+     * Join rooms where the socket is seen: it is told who is here, and the room is told it joined.
      *
-     * @param list<string> $rooms
-     * @param array<string, mixed>|null $user
      * @param int $fd
+     * @param list<string> $rooms
      *
      * @return void
      */
-    public function joinRooms(int $fd, array $rooms, null|array $user): void
+    public function joinRooms(int $fd, array $rooms): void
     {
+        $presence = $this->adapter->presenceOf($fd);
+
         foreach ($rooms as $room) {
-            $members = $this->adapter->members([$room]);
-            $roster = array_map(static fn(array $m): null|array => $m['user'], $members);
+            $roster = array_map(static fn(array $member): null|array => $member['presence'], $this->adapter->members([$room]));
             $this->adapter->send($fd, Event::encode('presence:here', ['members' => $roster, 'room' => $room]));
 
-            $this->adapter->add($fd, [$room], $user);
+            $this->adapter->add($fd, [$room], true);
 
             $this->adapter->broadcast(
-                Event::encode('presence:joined', ['user' => $user, 'fd' => $fd, 'room' => $room]),
+                Event::encode('presence:joined', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
                 [$room],
                 [$fd],
             );
         }
-
-        $this->presenceRooms[$fd] = array_values(array_unique([...($this->presenceRooms[$fd] ?? []), ...$rooms]));
     }
 
     /**
-     * Subscribe an fd to room(s) for BROADCAST ONLY — pub/sub, NO presence. Use for
-     * one-way feeds (a price ticker) where "who's here" is meaningless: the fd joins
-     * the room so broadcasts reach it, but emits no presence:here/joined/left.
+     * Listen to rooms without being seen in them.
      *
-     * @param list<string> $rooms
-     * @param array<string, mixed>|null $user
      * @param int $fd
+     * @param list<string> $rooms
      *
      * @return void
      */
-    public function subscribeRooms(int $fd, array $rooms, null|array $user): void
+    public function subscribeRooms(int $fd, array $rooms): void
     {
-        $this->adapter->add($fd, $rooms, $user);
+        $this->adapter->add($fd, $rooms);
     }
 
     /**
@@ -371,28 +357,45 @@ final class Hub
     }
 
     /**
-     * Remove an fd from rooms + fire presence:left.
+     * Leave rooms the socket was seen in; each is told it left.
      *
-     * @param list<string> $rooms
-     * @param array<string, mixed>|null $user
      * @param int $fd
+     * @param list<string> $rooms
      *
      * @return void
      */
-    public function leaveRooms(int $fd, array $rooms, null|array $user): void
+    public function leaveRooms(int $fd, array $rooms): void
     {
+        $presence = $this->adapter->presenceOf($fd);
+
         foreach ($rooms as $room) {
             $this->adapter->broadcast(
-                Event::encode('presence:left', ['user' => $user, 'fd' => $fd, 'room' => $room]),
+                Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
                 [$room],
                 [$fd],
             );
-
             $this->adapter->del($fd, [$room]);
         }
+    }
 
-        if (isset($this->presenceRooms[$fd])) {
-            $this->presenceRooms[$fd] = array_values(array_diff($this->presenceRooms[$fd], $rooms));
+    /**
+     * Keeps what a socket shows and tells every room it is seen in.
+     *
+     * @param int $fd
+     * @param array<mixed, mixed> $presence
+     *
+     * @return void
+     */
+    public function show(int $fd, array $presence): void
+    {
+        $this->adapter->show($fd, $presence);
+
+        foreach ($this->adapter->seenIn($fd) as $room) {
+            $this->adapter->broadcast(
+                Event::encode('presence:updated', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
+                [$room],
+                [$fd],
+            );
         }
     }
 

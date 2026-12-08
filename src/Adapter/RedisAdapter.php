@@ -10,8 +10,8 @@ declare(strict_types=1);
  * only push to its own fds). Connections are identified globally as "{nodeId}:{fd}".
  *
  * Redis key schema (prefix default "rt"):
- * - {p}:conn:{node}:{fd}  HASH {rooms(json), userData}          — one per connection
- * - {p}:room:{room}       HASH {"{node}:{fd}" => userJson}      — room membership + roster
+ * - {p}:conn:{node}:{fd}  HASH {rooms(json), seen(json), presence(json)} — one per connection
+ * - {p}:room:{room}       HASH {"{node}:{fd}" => "1"}           — room membership only
  * - {p}:broadcast         pub/sub channel                       — the broadcast relay
  * - {p}:nodes             SET  {nodeId}                         — cluster node registry
  * - {p}:node:{node}       string, TTL                          — a node's liveness heartbeat
@@ -37,6 +37,8 @@ use Closure;
 use PHPdot\Contracts\Server\ConnectionSenderInterface;
 use PHPdot\Realtime\Contract\MultiNodeAdapter;
 use PHPdot\Realtime\Contract\RedisCommands;
+use PHPdot\Realtime\Event;
+use PHPdot\Realtime\Exception\InvalidPresenceException;
 use PHPdot\Realtime\Exception\InvalidTagException;
 
 final class RedisAdapter implements MultiNodeAdapter
@@ -102,27 +104,25 @@ final class RedisAdapter implements MultiNodeAdapter
         private readonly string $prefix = 'rt',
     ) {}
 
-    public function add(int $fd, array $rooms, null|array $user = null): void
+    public function add(int $fd, array $rooms, bool $seen = false): void
     {
         $redis = $this->redis();
         $member = $this->member($fd);
         $connKey = $this->connKey($fd);
         $conn = $redis->hGetAll($connKey);
 
-        $current = $this->decodeStringList($conn['rooms'] ?? '');
-        $merged = array_values(array_unique([...$current, ...$rooms]));
+        $merged = array_values(array_unique([...$this->decodeStringList($conn['rooms'] ?? ''), ...$rooms]));
+        $seenIn = $this->decodeStringList($conn['seen'] ?? '');
 
-        $userData = $conn['userData'] ?? '';
-        if ($user !== null) {
-            $userData = json_encode($user, JSON_THROW_ON_ERROR);
+        if ($seen) {
+            $seenIn = array_values(array_unique([...$seenIn, ...$rooms]));
         }
 
         $redis->hSet($connKey, 'rooms', json_encode($merged, JSON_THROW_ON_ERROR));
-        $redis->hSet($connKey, 'userData', $userData);
+        $redis->hSet($connKey, 'seen', json_encode($seenIn, JSON_THROW_ON_ERROR));
 
-        $memberUser = $userData !== '' ? $userData : 'null';
         foreach ($rooms as $room) {
-            $redis->hSet($this->roomKey($room), $member, $memberUser);
+            $redis->hSet($this->roomKey($room), $member, '1');
         }
 
         $redis->sAdd($this->nodeConnsKey($this->nodeId), (string) $fd);
@@ -143,9 +143,11 @@ final class RedisAdapter implements MultiNodeAdapter
         }
 
         $connKey = $this->connKey($fd);
-        $current = $this->decodeStringList($redis->hGet($connKey, 'rooms') ?? '');
-        $remaining = array_values(array_diff($current, $rooms));
+        $conn = $redis->hGetAll($connKey);
+        $remaining = array_values(array_diff($this->decodeStringList($conn['rooms'] ?? ''), $rooms));
+        $seenIn = array_values(array_diff($this->decodeStringList($conn['seen'] ?? ''), $rooms));
         $redis->hSet($connKey, 'rooms', json_encode($remaining, JSON_THROW_ON_ERROR));
+        $redis->hSet($connKey, 'seen', json_encode($seenIn, JSON_THROW_ON_ERROR));
 
         foreach ($rooms as $room) {
             unset($this->localRooms[$room][$fd]);
@@ -298,13 +300,16 @@ final class RedisAdapter implements MultiNodeAdapter
         $seen = [];
 
         foreach ($rooms as $room) {
-            foreach ($redis->hGetAll($this->roomKey($room)) as $member => $userJson) {
+            foreach (array_keys($redis->hGetAll($this->roomKey($room))) as $member) {
                 if (isset($seen[$member])) {
                     continue;
                 }
                 $seen[$member] = true;
-                $decoded = json_decode($userJson, true);
-                $result[] = ['fd' => $this->fdOf($member), 'user' => is_array($decoded) ? $decoded : null];
+
+                $result[] = [
+                    'fd' => $this->fdOf($member),
+                    'presence' => $this->decodePresence($redis->hGet($this->prefix . ':conn:' . $member, 'presence')),
+                ];
             }
         }
 
@@ -329,15 +334,23 @@ final class RedisAdapter implements MultiNodeAdapter
         return count($seen);
     }
 
-    public function userOf(int $fd): null|array
+    public function show(int $fd, array $presence): void
     {
-        $userData = $this->redis()->hGet($this->connKey($fd), 'userData') ?? '';
-        if ($userData === '') {
-            return null;
+        if (!isset($this->localFds[$fd])) {
+            throw InvalidPresenceException::unknownConnection($fd);
         }
-        $decoded = json_decode($userData, true);
 
-        return is_array($decoded) ? $decoded : null;
+        $this->redis()->hSet($this->connKey($fd), 'presence', json_encode($presence, JSON_THROW_ON_ERROR));
+    }
+
+    public function presenceOf(int $fd): null|array
+    {
+        return $this->decodePresence($this->redis()->hGet($this->connKey($fd), 'presence'));
+    }
+
+    public function seenIn(int $fd): array
+    {
+        return $this->decodeStringList($this->redis()->hGet($this->connKey($fd), 'seen') ?? '');
     }
 
     public function roomsOf(int $fd): array
@@ -509,6 +522,16 @@ final class RedisAdapter implements MultiNodeAdapter
                 $redis->hDel($this->roomKey($room), $member);
             }
 
+            $presence = $this->decodePresence($conn['presence'] ?? null);
+
+            foreach ($this->decodeStringList($conn['seen'] ?? '') as $room) {
+                $this->broadcast(
+                    Event::encode('presence:left', ['presence' => $presence, 'fd' => (int) $fd, 'room' => $room]),
+                    [$room],
+                    [],
+                );
+            }
+
             $redis->del($connKey);
 
             if (++$count % self::REAP_BATCH === 0 && $yield !== null) {
@@ -649,6 +672,24 @@ final class RedisAdapter implements MultiNodeAdapter
     private function roomKey(string $room): string
     {
         return $this->prefix . ':room:' . $room;
+    }
+
+    /**
+     * What a connection shows, from its stored JSON.
+     *
+     * @param string|null $json
+     *
+     * @return array<mixed, mixed>|null
+     */
+    private function decodePresence(null|string $json): null|array
+    {
+        if ($json === null || $json === '') {
+            return null;
+        }
+
+        $decoded = json_decode($json, true);
+
+        return is_array($decoded) ? $decoded : null;
     }
 
     /**

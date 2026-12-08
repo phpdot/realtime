@@ -20,9 +20,9 @@ use SensitiveParameter;
 final class Socket
 {
     /**
-     * @var array<string, mixed>|null User identity (null until setUser).
+     * @var array<mixed, mixed>|null What this socket shows the rooms it is seen in.
      */
-    private array|null $user = null;
+    private array|null $presence = null;
 
     /**
      * @var array<string, list<Closure(mixed): void>> Registered event handlers.
@@ -60,26 +60,29 @@ final class Socket
     }
 
     /**
-     * The authenticated user identity (null until setUser is called).
+     * Sets what other sockets may see of this one, merged over what it showed before. Nothing
+     * is shown unless the application says so here. Every room the socket is seen in is told.
      *
-     * @return array<string, mixed>|null
-     */
-    public function user(): array|null
-    {
-        return $this->user;
-    }
-
-    /**
-     * Associate a user identity with this connection (after auth).
-     *
-     * @param array<string, mixed> $user
+     * @param array<mixed, mixed> $presence
      *
      * @return void
      */
-    public function setUser(array $user): void
+    public function presence(array $presence): void
     {
-        $this->user = $user;
-        $this->adapter()->add($this->fd, [], $user);
+        $merged = [...($this->presence ?? []), ...$presence];
+
+        $this->hub->show($this->fd, $merged);
+        $this->presence = $merged;
+    }
+
+    /**
+     * What this socket shows (null while it shows nothing).
+     *
+     * @return array<mixed, mixed>|null
+     */
+    public function shown(): array|null
+    {
+        return $this->presence;
     }
 
     /**
@@ -197,7 +200,7 @@ final class Socket
      */
     public function join(string ...$rooms): void
     {
-        $this->hub->joinRooms($this->fd, array_values($rooms), $this->user);
+        $this->hub->joinRooms($this->fd, array_values($rooms));
     }
 
     /**
@@ -209,7 +212,7 @@ final class Socket
      */
     public function leave(string ...$rooms): void
     {
-        $this->hub->leaveRooms($this->fd, array_values($rooms), $this->user);
+        $this->hub->leaveRooms($this->fd, array_values($rooms));
     }
 
     /**
@@ -221,7 +224,7 @@ final class Socket
      */
     public function subscribe(string ...$rooms): void
     {
-        $this->hub->subscribeRooms($this->fd, array_values($rooms), $this->user);
+        $this->hub->subscribeRooms($this->fd, array_values($rooms));
     }
 
     /**

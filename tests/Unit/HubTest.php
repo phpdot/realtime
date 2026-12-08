@@ -51,11 +51,11 @@ final class HubTest extends TestCase
     public function joinSendsPresenceHereToJoinerAndPresenceJoinedToOthers(): void
     {
         $s1 = $this->open(1);
-        $s1->setUser(['id' => 'u1', 'name' => 'A']);
+        $s1->presence(['id' => 'u1', 'name' => 'A']);
         $s1->join('room');
 
         $s2 = $this->open(2);
-        $s2->setUser(['id' => 'u2', 'name' => 'B']);
+        $s2->presence(['id' => 'u2', 'name' => 'B']);
         $s2->join('room');
 
         // First joiner: only its own (empty) roster.
@@ -70,7 +70,7 @@ final class HubTest extends TestCase
         // s1 is told u2 joined.
         $s1Joined = $this->sender->eventsTo(1)[1]['data'];
         self::assertIsArray($s1Joined);
-        self::assertSame('u2', $s1Joined['user']['id']);
+        self::assertSame('u2', $s1Joined['presence']['id']);
         self::assertSame(2, $s1Joined['fd']);
     }
 
@@ -215,7 +215,7 @@ final class HubTest extends TestCase
         $room = $this->hub->room('room');
         self::assertSame(2, $room->count());
 
-        $ids = array_map(static fn(array $m): mixed => $m['user']['id'] ?? null, $room->members());
+        $ids = array_map(static fn(array $m): mixed => $m['presence']['id'] ?? null, $room->members());
         sort($ids);
         self::assertSame(['u1', 'u2'], $ids);
     }
@@ -232,7 +232,7 @@ final class HubTest extends TestCase
     private function joinRoom(int $fd, string $userId): Socket
     {
         $socket = $this->open($fd);
-        $socket->setUser(['id' => $userId]);
+        $socket->presence(['id' => $userId]);
         $socket->join('room');
 
         return $socket;

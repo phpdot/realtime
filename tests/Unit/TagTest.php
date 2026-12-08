@@ -93,7 +93,7 @@ final class TagTest extends TestCase
         $socket = $this->open(1);
         $socket->tag('session', self::SESSION);
         $socket->subscribe('u:7');
-        $socket->setUser(['id' => 'u7']);
+        $socket->presence(['id' => 'u7']);
         $socket->join('posts:p1');
         $socket->leave('posts:p1');
         $socket->unsubscribe('u:7');
@@ -155,11 +155,11 @@ final class TagTest extends TestCase
     }
 
     #[Test]
-    public function whatASocketCallsItsUserNeverNamesARedisKey(): void
+    public function whatASocketShowsNeverNamesARedisKey(): void
     {
         $this->start('redis');
         $socket = $this->open(1);
-        $socket->setUser(['id' => self::SESSION]);
+        $socket->presence(['id' => self::SESSION]);
         $socket->subscribe('u:7');
 
         $keys = implode(' ', [...array_keys($this->redis->hashes), ...array_keys($this->redis->sets), ...array_keys($this->redis->strings)]);

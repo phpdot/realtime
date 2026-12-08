@@ -41,7 +41,11 @@ final class RedisReaperTest extends TestCase
         $sender = new FakeSender();
         $dead = new RedisAdapter(fn(): FakeRedis => $this->redis, $sender, $nodeId);
         $dead->heartbeatNode(30);
-        $dead->add($fd, $rooms, $user);
+        $dead->add($fd, $rooms);
+
+        if ($user !== null) {
+            $dead->show($fd, $user);
+        }
         // Ungraceful exit: no delAll; liveness key expires.
         unset($this->redis->strings['rt:node:' . $nodeId]);
     }
@@ -95,7 +99,8 @@ final class RedisReaperTest extends TestCase
         $sender = new FakeSender();
         $other = new RedisAdapter(fn(): FakeRedis => $this->redis, $sender, 'other-node');
         $other->heartbeatNode(30); // liveness present → alive
-        $other->add(3, ['room'], ['id' => 'u3']);
+        $other->add(3, ['room']);
+        $other->show(3, ['id' => 'u3']);
 
         $reaped = $this->live->reap();
 
@@ -107,7 +112,8 @@ final class RedisReaperTest extends TestCase
     #[Test]
     public function neverReapsItself(): void
     {
-        $this->live->add(1, ['room'], ['id' => 'me']);
+        $this->live->add(1, ['room']);
+        $this->live->show(1, ['id' => 'me']);
         // Even if our OWN liveness lapsed, self is skipped (we are running, by definition).
         unset($this->redis->strings['rt:node:live-node']);
 

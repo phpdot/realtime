@@ -32,10 +32,11 @@ final class TableAdapterTest extends TestCase
     #[Test]
     public function tracksRoomsUserIdentityAndUserFds(): void
     {
-        $this->adapter->add(1, ['room'], ['id' => 'u1', 'name' => 'A']);
+        $this->adapter->add(1, ['room']);
+        $this->adapter->show(1, ['id' => 'u1', 'name' => 'A']);
 
         self::assertSame(['room'], $this->adapter->roomsOf(1));
-        self::assertSame(['id' => 'u1', 'name' => 'A'], $this->adapter->userOf(1));
+        self::assertSame(['id' => 'u1', 'name' => 'A'], $this->adapter->presenceOf(1));
         self::assertSame(1, $this->adapter->count(['room']));
     }
 
@@ -90,12 +91,13 @@ final class TableAdapterTest extends TestCase
     #[Test]
     public function delAllRemovesTheConnectionEntirely(): void
     {
-        $this->adapter->add(1, ['room'], ['id' => 'u1']);
+        $this->adapter->add(1, ['room']);
+        $this->adapter->show(1, ['id' => 'u1']);
 
         $this->adapter->delAll(1);
 
         self::assertSame([], $this->adapter->roomsOf(1));
-        self::assertNull($this->adapter->userOf(1));
+        self::assertNull($this->adapter->presenceOf(1));
         self::assertSame(0, $this->adapter->count(['room']));
     }
 }

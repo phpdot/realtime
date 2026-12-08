@@ -12,8 +12,6 @@ declare(strict_types=1);
  *
  * KNOWN SINGLE-NODE LIMITS (Swoole\Table stores each membership set as a JSON blob
  * in a fixed-width string column; oversized writes are truncated, not errored):
- * - `rooms.members` caps a room's presence roster — with ~100-byte identities the
- * default width holds a few hundred members; beyond that the roster truncates.
  * Tune the widths below for larger rooms, or move to the multi-node RedisAdapter.
  * - Membership mutations are get-modify-set on one row (not atomic across the
  * read+write), so two coroutines joining the SAME room concurrently can drop one
@@ -32,6 +30,7 @@ namespace PHPdot\Realtime\Adapter;
 
 use PHPdot\Contracts\Server\ConnectionSenderInterface;
 use PHPdot\Realtime\Contract\Adapter;
+use PHPdot\Realtime\Exception\InvalidPresenceException;
 use PHPdot\Realtime\Exception\InvalidTagException;
 use Swoole\Table;
 
@@ -52,51 +51,45 @@ final class TableAdapter implements Adapter
      *
      * @param int $maxConnections Table capacity for connections.
      * @param int $maxRooms Table capacity for rooms.
-     * @param int $roomMembersBytes Width of a room's presence-roster JSON blob (caps members/room).
+     * @param int $presenceBytes Width of what one connection shows, as JSON.
      * @param ConnectionSenderInterface $sender Pushes frames to a local connection by fd.
      */
     public function __construct(
         private readonly ConnectionSenderInterface $sender,
         int $maxConnections = 10000,
         int $maxRooms = 5000,
-        int $roomMembersBytes = 16384,
+        private readonly int $presenceBytes = 1024,
         private readonly int $tagsBytes = 1024,
     ) {
         $this->connections = new Table($maxConnections);
         $this->connections->column('tags', Table::TYPE_STRING, $tagsBytes);
-        $this->connections->column('userData', Table::TYPE_STRING, 1024);
+        $this->connections->column('presence', Table::TYPE_STRING, $presenceBytes);
         $this->connections->column('rooms', Table::TYPE_STRING, 4096);
         $this->connections->create();
 
         $this->rooms = new Table($maxRooms);
         $this->rooms->column('fds', Table::TYPE_STRING, 8192);
-        $this->rooms->column('members', Table::TYPE_STRING, $roomMembersBytes);
         $this->rooms->create();
     }
 
-    public function add(int $fd, array $rooms, null|array $user = null): void
+    public function add(int $fd, array $rooms, bool $seen = false): void
     {
         $row = $this->fetch($this->connections, $fd);
-        $currentRooms = $row !== null ? $this->decodeStringList($this->str($row, 'rooms')) : [];
-        $tags = $row !== null ? $this->str($row, 'tags') : '[]';
-        $userData = $row !== null ? $this->str($row, 'userData') : '';
+        $current = $row !== null ? $this->decodeRooms($this->str($row, 'rooms')) : [];
 
-        $newRooms = array_unique(array_merge($currentRooms, $rooms));
-
-        if ($user !== null) {
-            $userData = json_encode($user, JSON_THROW_ON_ERROR);
+        foreach ($rooms as $room) {
+            $current[$room] = $seen || ($current[$room] ?? false);
         }
 
         $this->connections->set((string) $fd, [
-            'tags' => $tags,
-            'userData' => $userData,
-            'rooms' => json_encode($newRooms, JSON_THROW_ON_ERROR),
+            'tags' => $row !== null ? $this->str($row, 'tags') : '[]',
+            'presence' => $row !== null ? $this->str($row, 'presence') : '',
+            'rooms' => json_encode($current, JSON_THROW_ON_ERROR | JSON_FORCE_OBJECT),
         ]);
 
         foreach ($rooms as $room) {
-            $this->addToRoom($fd, $room, $user);
+            $this->addToRoom($fd, $room);
         }
-
     }
 
     public function del(int $fd, array $rooms): void
@@ -106,15 +99,22 @@ final class TableAdapter implements Adapter
         }
 
         $row = $this->fetch($this->connections, $fd);
-        if ($row !== null) {
-            $currentRooms = $this->decodeStringList($this->str($row, 'rooms'));
-            $remaining = array_values(array_diff($currentRooms, $rooms));
-            $this->connections->set((string) $fd, [
-                'tags' => $this->str($row, 'tags'),
-                'userData' => $this->str($row, 'userData'),
-                'rooms' => json_encode($remaining, JSON_THROW_ON_ERROR),
-            ]);
+
+        if ($row === null) {
+            return;
         }
+
+        $current = $this->decodeRooms($this->str($row, 'rooms'));
+
+        foreach ($rooms as $room) {
+            unset($current[$room]);
+        }
+
+        $this->connections->set((string) $fd, [
+            'tags' => $this->str($row, 'tags'),
+            'presence' => $this->str($row, 'presence'),
+            'rooms' => json_encode($current, JSON_THROW_ON_ERROR | JSON_FORCE_OBJECT),
+        ]);
     }
 
     public function delAll(int $fd): void
@@ -124,7 +124,7 @@ final class TableAdapter implements Adapter
             return;
         }
 
-        $rooms = $this->decodeStringList($this->str($row, 'rooms'));
+        $rooms = array_map(strval(...), array_keys($this->decodeRooms($this->str($row, 'rooms'))));
 
         foreach ($rooms as $room) {
             $this->removeFromRoom($fd, $room);
@@ -179,24 +179,18 @@ final class TableAdapter implements Adapter
 
         foreach ($rooms as $room) {
             $row = $this->fetch($this->rooms, $room);
+
             if ($row === null) {
                 continue;
             }
-            $membersJson = $this->str($row, 'members');
-            if ($membersJson === '') {
-                continue;
-            }
-            $members = json_decode($membersJson, true);
-            if (!is_array($members)) {
-                continue;
-            }
-            foreach ($members as $fdStr => $userData) {
-                $fd = is_numeric($fdStr) ? (int) $fdStr : 0;
-                if ($fd === 0 || isset($seen[$fd])) {
+
+            foreach ($this->decodeIntList($this->str($row, 'fds')) as $fd) {
+                if (isset($seen[$fd])) {
                     continue;
                 }
                 $seen[$fd] = true;
-                $result[] = ['fd' => $fd, 'user' => is_array($userData) ? $userData : null];
+
+                $result[] = ['fd' => $fd, 'presence' => $this->presenceOf($fd)];
             }
         }
 
@@ -221,29 +215,64 @@ final class TableAdapter implements Adapter
         return count($seen);
     }
 
-    public function userOf(int $fd): null|array
+    public function show(int $fd, array $presence): void
     {
         $row = $this->fetch($this->connections, $fd);
+
         if ($row === null) {
+            throw InvalidPresenceException::unknownConnection($fd);
+        }
+
+        $encoded = json_encode($presence, JSON_THROW_ON_ERROR);
+
+        if (strlen($encoded) > $this->presenceBytes) {
+            throw InvalidPresenceException::tooLarge($fd, strlen($encoded), $this->presenceBytes);
+        }
+
+        $kept = $this->connections->set((string) $fd, [
+            'tags' => $this->str($row, 'tags'),
+            'presence' => $encoded,
+            'rooms' => $this->str($row, 'rooms'),
+        ]);
+
+        if (!$kept) {
+            throw InvalidPresenceException::notKept($fd);
+        }
+    }
+
+    public function presenceOf(int $fd): null|array
+    {
+        $row = $this->fetch($this->connections, $fd);
+
+        if ($row === null || $this->str($row, 'presence') === '') {
             return null;
         }
-        $userData = $this->str($row, 'userData');
-        if ($userData === '') {
-            return null;
-        }
-        $decoded = json_decode($userData, true);
+
+        $decoded = json_decode($this->str($row, 'presence'), true);
 
         return is_array($decoded) ? $decoded : null;
+    }
+
+    public function seenIn(int $fd): array
+    {
+        $row = $this->fetch($this->connections, $fd);
+
+        if ($row === null) {
+            return [];
+        }
+
+        return array_map(strval(...), array_keys(array_filter($this->decodeRooms($this->str($row, 'rooms')))));
     }
 
     public function roomsOf(int $fd): array
     {
         $row = $this->fetch($this->connections, $fd);
+
         if ($row === null) {
             return [];
         }
 
-        return $this->decodeStringList($this->str($row, 'rooms'));
+        return array_map(strval(...), array_keys($this->decodeRooms($this->str($row, 'rooms'))));
     }
 
     public function tag(int $fd, string $tag): void
@@ -269,7 +298,7 @@ final class TableAdapter implements Adapter
 
         $kept = $this->connections->set((string) $fd, [
             'tags' => $encoded,
-            'userData' => $this->str($row, 'userData'),
+            'presence' => $this->str($row, 'presence'),
             'rooms' => $this->str($row, 'rooms'),
         ]);
 
@@ -336,44 +365,29 @@ final class TableAdapter implements Adapter
     }
 
     /**
-     * Record a connection (and its presence identity) as a member of a room.
+     * Records a connection in a room.
      *
      * @param int $fd
      * @param string $room
-     * @param array<mixed, mixed>|null $user
      *
      * @return void
      */
-    private function addToRoom(int $fd, string $room, null|array $user): void
+    private function addToRoom(int $fd, string $room): void
     {
         $row = $this->fetch($this->rooms, $room);
         $fds = $row !== null ? $this->decodeIntList($this->str($row, 'fds')) : [];
 
-        $members = [];
-        if ($row !== null) {
-            $membersJson = $this->str($row, 'members');
-            if ($membersJson !== '') {
-                $decoded = json_decode($membersJson, true);
-                if (is_array($decoded)) {
-                    $members = $decoded;
-                }
-            }
+        if (in_array($fd, $fds, true)) {
+            return;
         }
 
-        if (!in_array($fd, $fds, true)) {
-            $fds[] = $fd;
-        }
+        $fds[] = $fd;
 
-        $members[(string) $fd] = $user;
-
-        $this->rooms->set($room, [
-            'fds' => json_encode($fds, JSON_THROW_ON_ERROR),
-            'members' => json_encode($members, JSON_THROW_ON_ERROR),
-        ]);
+        $this->rooms->set($room, ['fds' => json_encode($fds, JSON_THROW_ON_ERROR)]);
     }
 
     /**
-     * Remove from room.
+     * Removes a connection from a room; an empty room is dropped.
      *
      * @param int $fd
      * @param string $room
@@ -383,31 +397,44 @@ final class TableAdapter implements Adapter
     private function removeFromRoom(int $fd, string $room): void
     {
         $row = $this->fetch($this->rooms, $room);
+
         if ($row === null) {
             return;
         }
 
-        $fds = $this->decodeIntList($this->str($row, 'fds'));
-        $fds = array_diff($fds, [$fd]);
-
-        $members = [];
-        $membersJson = $this->str($row, 'members');
-        if ($membersJson !== '') {
-            $decoded = json_decode($membersJson, true);
-            if (is_array($decoded)) {
-                $members = $decoded;
-            }
-        }
-        unset($members[(string) $fd]);
+        $fds = array_values(array_diff($this->decodeIntList($this->str($row, 'fds')), [$fd]));
 
         if ($fds === []) {
             $this->rooms->del($room);
-        } else {
-            $this->rooms->set($room, [
-                'fds' => json_encode($fds, JSON_THROW_ON_ERROR),
-                'members' => json_encode($members, JSON_THROW_ON_ERROR),
-            ]);
+
+            return;
         }
+
+        $this->rooms->set($room, ['fds' => json_encode($fds, JSON_THROW_ON_ERROR)]);
+    }
+
+    /**
+     * A connection's rooms, each with whether it is seen there.
+     *
+     * @param string $json
+     *
+     * @return array<bool>
+     */
+    private function decodeRooms(string $json): array
+    {
+        $decoded = $json === '' ? [] : json_decode($json, true);
+
+        if (!is_array($decoded)) {
+            return [];
+        }
+
+        $rooms = [];
+
+        foreach ($decoded as $room => $seen) {
+            $rooms[$room] = $seen === true;
+        }
+
+        return $rooms;
     }
 
     /**

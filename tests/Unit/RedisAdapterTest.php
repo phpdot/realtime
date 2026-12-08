@@ -36,10 +36,11 @@ final class RedisAdapterTest extends TestCase
     #[Test]
     public function addStoresRoomsIdentityAndUserFdsInRedis(): void
     {
-        $this->adapter->add(1, ['room'], ['id' => 'u1', 'name' => 'A']);
+        $this->adapter->add(1, ['room']);
+        $this->adapter->show(1, ['id' => 'u1', 'name' => 'A']);
 
         self::assertSame(['room'], $this->adapter->roomsOf(1));
-        self::assertSame(['id' => 'u1', 'name' => 'A'], $this->adapter->userOf(1));
+        self::assertSame(['id' => 'u1', 'name' => 'A'], $this->adapter->presenceOf(1));
         self::assertSame(1, $this->adapter->count(['room']));
     }
 
@@ -84,15 +85,17 @@ final class RedisAdapterTest extends TestCase
     {
         // A local member plus a member owned by a DIFFERENT node, seeded straight into
         // the shared room hash the way a remote node's add() would.
-        $this->adapter->add(1, ['room'], ['id' => 'u1', 'name' => 'A']);
-        $this->redis->hSet('rt:room:room', 'nodeB:7', json_encode(['id' => 'u2', 'name' => 'B'], JSON_THROW_ON_ERROR));
+        $this->adapter->add(1, ['room']);
+        $this->adapter->show(1, ['id' => 'u1', 'name' => 'A']);
+        $this->redis->hSet('rt:room:room', 'nodeB:7', '1');
+        $this->redis->hSet('rt:conn:nodeB:7', 'presence', json_encode(['id' => 'u2', 'name' => 'B'], JSON_THROW_ON_ERROR));
 
         $members = $this->adapter->members(['room']);
 
         self::assertCount(2, $members);
         $byFd = [];
         foreach ($members as $m) {
-            $byFd[$m['fd']] = $m['user'];
+            $byFd[$m['fd']] = $m['presence'];
         }
         self::assertSame(['id' => 'u1', 'name' => 'A'], $byFd[1] ?? null);
         self::assertSame(['id' => 'u2', 'name' => 'B'], $byFd[7] ?? null, 'roster must include the remote node member');
@@ -114,12 +117,13 @@ final class RedisAdapterTest extends TestCase
     #[Test]
     public function delAllRemovesTheConnectionEntirely(): void
     {
-        $this->adapter->add(1, ['room'], ['id' => 'u1']);
+        $this->adapter->add(1, ['room']);
+        $this->adapter->show(1, ['id' => 'u1']);
 
         $this->adapter->delAll(1);
 
         self::assertSame([], $this->adapter->roomsOf(1));
-        self::assertNull($this->adapter->userOf(1));
+        self::assertNull($this->adapter->presenceOf(1));
         self::assertSame(0, $this->adapter->count(['room']));
     }
 

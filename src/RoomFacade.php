@@ -27,9 +27,9 @@ final class RoomFacade
     ) {}
 
     /**
-     * List all members with their identity.
+     * Everyone in the room, with what each shows now.
      *
-     * @return list<array{fd: int, user: array<int|string, mixed>|null}>
+     * @return list<array{fd: int, presence: array<mixed, mixed>|null}>
      */
     public function members(): array
     {
