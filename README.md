@@ -71,6 +71,21 @@ $hub->everyone()->emit('maintenance', $notice);
   That holds after `everyone()` and for `$socket->broadcast()` too: once `to()` is called, an
   empty list is refused.
 
+### Telling a page a row changed
+
+```php
+use PHPdot\Realtime\RowFrame;
+
+$hub->to(Room::of('u', $userId))->emit(
+    RowFrame::EVENT,                                        // 'row.changed'
+    new RowFrame('posts', 'update', $post->id, $committedAt, $post),
+);
+```
+
+One shape for every row a page keeps: `collection`, `action` (`insert`, `update`, `delete`),
+`id`, `committed_at`, and `row` (null for a delete). Frames can arrive out of order; the page
+ignores one whose `committed_at` is older than what it already holds for that id.
+
 ### Presence
 
 ```php
