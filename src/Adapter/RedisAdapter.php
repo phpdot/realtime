@@ -54,6 +54,11 @@ final class RedisAdapter implements MultiNodeAdapter
     private const string KIND_CLOSE_TAGGED = 'close-tagged';
 
     /**
+     * Pub/sub envelope kind: take connections out of a room, cluster-wide.
+     */
+    private const string KIND_EVICT = 'evict';
+
+    /**
      * The tags of THIS worker's connections, by tag. Kept in memory only.
      *
      * @var array<string, array<int, true>>
@@ -212,6 +217,16 @@ final class RedisAdapter implements MultiNodeAdapter
         return array_keys($this->localTags[$tag] ?? []);
     }
 
+    public function evict(string $room, null|string $tag): void
+    {
+        $this->redis()->publish($this->broadcastChannel(), json_encode([
+            'node' => $this->nodeId,
+            'kind' => self::KIND_EVICT,
+            'room' => $room,
+            'tag' => $tag,
+        ], JSON_THROW_ON_ERROR));
+    }
+
     public function closeTagged(string $tag, int $code, string $reason): void
     {
         $this->redis()->publish($this->broadcastChannel(), json_encode([
@@ -264,6 +279,17 @@ final class RedisAdapter implements MultiNodeAdapter
                 foreach ($this->tagged($tag) as $fd) {
                     $this->sender->disconnect($fd, $code, $reason);
                 }
+            }
+
+            return;
+        }
+
+        if (($decoded['kind'] ?? null) === self::KIND_EVICT) {
+            $room = $decoded['room'] ?? null;
+            $tag = $decoded['tag'] ?? null;
+
+            if (is_string($room) && ($tag === null || is_string($tag))) {
+                $this->evictLocal($room, $tag);
             }
 
             return;
@@ -672,6 +698,36 @@ final class RedisAdapter implements MultiNodeAdapter
     private function roomKey(string $room): string
     {
         return $this->prefix . ':room:' . $room;
+    }
+
+    /**
+     * Takes this worker's connections out of a room: all, or those carrying a tag. When only
+     * some leave, the room is told for each that was seen there.
+     *
+     * @param string $room
+     * @param string|null $tag
+     *
+     * @return void
+     */
+    private function evictLocal(string $room, null|string $tag): void
+    {
+        $left = [];
+
+        foreach (array_keys($this->localRooms[$room] ?? []) as $fd) {
+            if ($tag !== null && !isset($this->localTags[$tag][$fd])) {
+                continue;
+            }
+
+            if ($tag !== null && in_array($room, $this->seenIn($fd), true)) {
+                $left[$fd] = $this->presenceOf($fd);
+            }
+
+            $this->del($fd, [$room]);
+        }
+
+        foreach ($left as $fd => $presence) {
+            $this->broadcast(Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]), [$room], []);
+        }
     }
 
     /**

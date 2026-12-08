@@ -30,6 +30,7 @@ namespace PHPdot\Realtime\Adapter;
 
 use PHPdot\Contracts\Server\ConnectionSenderInterface;
 use PHPdot\Realtime\Contract\Adapter;
+use PHPdot\Realtime\Event;
 use PHPdot\Realtime\Exception\InvalidPresenceException;
 use PHPdot\Realtime\Exception\InvalidTagException;
 use Swoole\Table;
@@ -318,6 +319,35 @@ final class TableAdapter implements Adapter
         }
 
         return $fds;
+    }
+
+    public function evict(string $room, null|string $tag): void
+    {
+        $row = $this->fetch($this->rooms, $room);
+
+        if ($row === null) {
+            return;
+        }
+
+        $fds = $this->decodeIntList($this->str($row, 'fds'));
+
+        if ($tag !== null) {
+            $fds = array_values(array_intersect($fds, $this->tagged($tag)));
+        }
+
+        $left = [];
+
+        foreach ($fds as $fd) {
+            if ($tag !== null && in_array($room, $this->seenIn($fd), true)) {
+                $left[$fd] = $this->presenceOf($fd);
+            }
+
+            $this->del($fd, [$room]);
+        }
+
+        foreach ($left as $fd => $presence) {
+            $this->broadcast(Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]), [$room], []);
+        }
     }
 
     public function closeTagged(string $tag, int $code, string $reason): void

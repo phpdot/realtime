@@ -290,6 +290,26 @@ final class Hub
     }
 
     /**
+     * Takes sockets out of a room at once, on every node, without closing them: everyone when
+     * the room's subject is gone, or only the sockets carrying a tag when one person lost
+     * access. The rest of the room is told `presence:left` for each that was seen there.
+     *
+     * @param string $room
+     * @param string|null $tagKind
+     * @param string|null $tagValue
+     *
+     * @throws Exception\InvalidTagException When only half of a tag is given
+     *
+     * @return void
+     */
+    public function evict(string $room, null|string $tagKind = null, #[SensitiveParameter] null|string $tagValue = null): void
+    {
+        $everyone = $tagKind === null && $tagValue === null;
+
+        $this->adapter->evict($room, $everyone ? null : Tag::of($tagKind ?? '', $tagValue ?? ''));
+    }
+
+    /**
      * Asks which of this worker's socket identities are no longer allowed — all of them in one
      * question — and closes the sockets of those that are not. Sockets nobody identified are
      * neither asked about nor closed.

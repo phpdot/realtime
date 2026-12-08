@@ -108,6 +108,16 @@ separate from anything other sockets can see about it. `TableAdapter` keeps them
 connection's row (`tagsBytes`, 1024 by default — fifteen tags) and refuses one more rather than
 lose them; `RedisAdapter` keeps them in each worker's memory and relays the close.
 
+### Taking sockets out of a room
+
+```php
+$hub->evict(Room::of('posts', $postId));                       // the post is gone: everyone leaves
+$hub->evict(Room::of('notes', $noteId), 'user', $userId);      // one person lost access
+```
+
+The sockets stay open; they are only out of the room, on every node, at once. When only tagged
+sockets leave, the rest of the room hears `presence:left` for each that was seen there.
+
 ### Silent sockets
 
 A laptop asleep or a dropped network leaves a half-open connection. With `phpdot/server`,
