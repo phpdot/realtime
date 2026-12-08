@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace PHPdot\Realtime;
 
 use Closure;
+use PHPdot\Contracts\Realtime\SocketIdentity;
 use PHPdot\Realtime\Contract\Adapter;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -31,6 +32,8 @@ final class Socket
      * @var list<Closure(): void> Disconnect handlers.
      */
     private array $disconnectHandlers = [];
+
+    private SocketIdentity|null $identity = null;
 
     /**
      * One connected client: its file descriptor, upgrade request, and owning hub.
@@ -76,6 +79,29 @@ final class Socket
     {
         $this->user = $user;
         $this->adapter()->add($this->fd, [], $user);
+    }
+
+    /**
+     * Records who this socket belongs to. Done once, by whatever admits the socket.
+     *
+     * @param SocketIdentity $identity
+     *
+     * @return void
+     */
+    public function identify(SocketIdentity $identity): void
+    {
+        $this->identity = $identity;
+    }
+
+    /**
+     * Who this socket belongs to, or null when nobody identified it. Server-side only: it is
+     * never sent, stored outside this worker, or shown as presence.
+     *
+     * @return SocketIdentity|null
+     */
+    public function identity(): SocketIdentity|null
+    {
+        return $this->identity;
     }
 
     /**
