@@ -23,6 +23,16 @@ final class InvalidTagException extends RealtimeException
         return new self("A '{$kind}' tag needs a value.");
     }
 
+    public static function unknownConnection(int $fd): self
+    {
+        return new self("Socket {$fd} is not held here, so it cannot be tagged: it would stay open with nothing able to close it.");
+    }
+
+    public static function notKept(int $fd): self
+    {
+        return new self("The tag of socket {$fd} could not be written.");
+    }
+
     public static function noRoom(int $fd): self
     {
         return new self("Socket {$fd} carries as many tags as the table has room for; one more would lose them all.");

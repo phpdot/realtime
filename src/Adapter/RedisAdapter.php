@@ -37,6 +37,7 @@ use Closure;
 use PHPdot\Contracts\Server\ConnectionSenderInterface;
 use PHPdot\Realtime\Contract\MultiNodeAdapter;
 use PHPdot\Realtime\Contract\RedisCommands;
+use PHPdot\Realtime\Exception\InvalidTagException;
 
 final class RedisAdapter implements MultiNodeAdapter
 {
@@ -192,6 +193,10 @@ final class RedisAdapter implements MultiNodeAdapter
 
     public function tag(int $fd, string $tag): void
     {
+        if (!isset($this->localFds[$fd])) {
+            throw InvalidTagException::unknownConnection($fd);
+        }
+
         if (isset($this->localTags[$tag][$fd])) {
             return;
         }

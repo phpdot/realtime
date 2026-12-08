@@ -212,6 +212,34 @@ final class TagTest extends TestCase
     }
 
     #[Test]
+    #[DataProvider('adapters')]
+    public function aConnectionTheAdapterDoesNotHoldCannotBeTagged(string $adapter): void
+    {
+        $this->start($adapter);
+        $this->open(1);
+
+        try {
+            $this->hub->adapter()->tag(2, Tag::of('session', self::SESSION));
+            self::fail('A connection nobody holds was tagged.');
+        } catch (InvalidTagException) {
+            self::assertSame([], $this->hub->adapter()->tagged(Tag::of('session', self::SESSION)));
+        }
+    }
+
+    #[Test]
+    #[DataProvider('adapters')]
+    public function aSocketThatClosedCannotBeTaggedAfterwards(string $adapter): void
+    {
+        $this->start($adapter);
+        $socket = $this->open(1);
+        $this->hub->handleClose(1);
+
+        $this->expectException(InvalidTagException::class);
+
+        $socket->tag('session', self::SESSION);
+    }
+
+    #[Test]
     public function aTagIsAHashOfItsKindAndValue(): void
     {
         self::assertSame(hash('sha256', 'session|' . self::SESSION), Tag::of('session', self::SESSION));

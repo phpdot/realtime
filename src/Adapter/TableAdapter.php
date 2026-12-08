@@ -251,7 +251,7 @@ final class TableAdapter implements Adapter
         $row = $this->fetch($this->connections, $fd);
 
         if ($row === null) {
-            return;
+            throw InvalidTagException::unknownConnection($fd);
         }
 
         $tags = $this->decodeStringList($this->str($row, 'tags'));
@@ -267,11 +267,15 @@ final class TableAdapter implements Adapter
             throw InvalidTagException::noRoom($fd);
         }
 
-        $this->connections->set((string) $fd, [
+        $kept = $this->connections->set((string) $fd, [
             'tags' => $encoded,
             'userData' => $this->str($row, 'userData'),
             'rooms' => $this->str($row, 'rooms'),
         ]);
+
+        if (!$kept) {
+            throw InvalidTagException::notKept($fd);
+        }
     }
 
     public function tagged(string $tag): array

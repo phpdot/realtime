@@ -110,6 +110,8 @@ interface Adapter
      * @param int $fd
      * @param string $tag A hash from {@see \PHPdot\Realtime\Tag::of()}, never a raw value
      *
+     * @throws \PHPdot\Realtime\Exception\InvalidTagException When the connection is not held or the tag cannot be kept
+     *
      * @return void
      */
     public function tag(int $fd, string $tag): void;
