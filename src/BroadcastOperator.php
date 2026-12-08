@@ -44,6 +44,8 @@ final class BroadcastOperator
 
     private bool $everyone = false;
 
+    private bool $narrowed = false;
+
     /**
      * A fluent operator that targets rooms or sockets and emits an event to them.
      *
@@ -62,6 +64,8 @@ final class BroadcastOperator
      */
     public function to(string ...$rooms): static
     {
+        $this->narrowed = true;
+
         foreach ($rooms as $room) {
             $this->rooms[] = $room;
         }
@@ -127,7 +131,7 @@ final class BroadcastOperator
             return;
         }
 
-        if ($this->rooms === [] && !$this->everyone) {
+        if ($this->rooms === [] && ($this->narrowed || !$this->everyone)) {
             throw EmptyAudienceException::for($event);
         }
 

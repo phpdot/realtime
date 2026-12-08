@@ -113,6 +113,29 @@ final class RoomTest extends TestCase
     }
 
     #[Test]
+    public function aSocketsBroadcastToAnEmptyListOfRoomsIsNotEveryone(): void
+    {
+        $rooms = [];
+
+        try {
+            $this->hub->socket(1)?->broadcast()->to(...$rooms)->emit('secret');
+            self::fail('An empty list of rooms was read as everyone.');
+        } catch (EmptyAudienceException) {
+            self::assertSame([], $this->sender->eventNamesTo(2));
+        }
+    }
+
+    #[Test]
+    public function everyoneNarrowedToAnEmptyListOfRoomsIsNotEveryone(): void
+    {
+        $rooms = [];
+
+        $this->expectException(EmptyAudienceException::class);
+
+        $this->hub->everyone()->in(...$rooms)->emit('secret');
+    }
+
+    #[Test]
     public function aRoomBroadcastStillReachesOnlyTheRoom(): void
     {
         $this->hub->to('feed')->emit('tick');

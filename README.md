@@ -68,6 +68,8 @@ $hub->everyone()->emit('maintenance', $notice);
   whitespace, so a value placed in a room name can never spell another room.
 - **A broadcast that names no room throws `EmptyAudienceException`.** Reaching everyone is
   asked for by name, with `everyone()`; an empty list of rooms is never read as "all".
+  That holds after `everyone()` and for `$socket->broadcast()` too: once `to()` is called, an
+  empty list is refused.
 
 ### Single node vs cluster
 
