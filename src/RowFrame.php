@@ -23,14 +23,15 @@ final readonly class RowFrame
      * @param string $collection The page-side collection the row belongs to
      * @param 'insert'|'update'|'delete' $action
      * @param string $id
-     * @param string $committed_at When the change was committed, as the change feed states it
+     * @param string $modified_at The row's own `modified_at`, the version a page compares; for a hard delete, the
+     *                            last `modified_at` the row had, so any copy at or below it is dropped
      * @param array<mixed>|object|null $row The row as the page reads it; null for a delete
      */
     public function __construct(
         public string $collection,
         public string $action,
         public string $id,
-        public string $committed_at,
+        public string $modified_at,
         public array|object|null $row,
     ) {}
 }

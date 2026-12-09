@@ -46,14 +46,14 @@ final class RowFrameTest extends TestCase
                 'collection' => 'posts',
                 'action' => 'update',
                 'id' => 'p1',
-                'committed_at' => '2026-12-08T10:00:00.123456Z',
+                'modified_at' => '2026-12-08T10:00:00.123456Z',
                 'row' => ['id' => 'p1', 'title' => 'Hello'],
             ],
             $heard[0]['data'],
         );
         self::assertSame(['id' => 'p2'], $heard[1]['data']['row'] ?? null);
         self::assertSame(
-            ['collection' => 'posts', 'action' => 'delete', 'id' => 'p1', 'committed_at' => '2026-12-08T10:00:02Z', 'row' => null],
+            ['collection' => 'posts', 'action' => 'delete', 'id' => 'p1', 'modified_at' => '2026-12-08T10:00:02Z', 'row' => null],
             $heard[2]['data'],
         );
     }

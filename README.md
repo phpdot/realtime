@@ -97,13 +97,15 @@ use PHPdot\Realtime\RowFrame;
 
 $hub->to(Room::of('u', $userId))->emit(
     RowFrame::EVENT,                                        // 'row.changed'
-    new RowFrame('posts', 'update', $post->id, $committedAt, $post),
+    new RowFrame('posts', 'update', $post->id, $post->modified_at, $post),
 );
 ```
 
 One shape for every row a page keeps: `collection`, `action` (`insert`, `update`, `delete`),
-`id`, `committed_at`, and `row` (null for a delete). Frames can arrive out of order; the page
-ignores one whose `committed_at` is older than what it already holds for that id.
+`id`, `modified_at`, and `row` (null for a delete). `modified_at` is the row's own stamp, set by
+the database, never a time PHP made; for a hard delete it is the last one the row had. Frames
+can arrive out of order; the page ignores one whose `modified_at` is older than what it already
+holds for that id.
 
 ### Presence
 
