@@ -26,6 +26,7 @@ declare(strict_types=1);
 
 namespace PHPdot\Realtime\Bridge;
 
+use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Realtime\Adapter\RedisAdapter;
 use PHPdot\Realtime\Adapter\RedisSubscriber;
 use PHPdot\Realtime\Contract\Adapter;
@@ -61,11 +62,15 @@ final class RelayListener
             return;
         }
 
-        Coroutine::create(static function () use ($subscriber): void {
+        $tracer = $this->container->has(TracerInterface::class) ? $this->container->get(TracerInterface::class) : null;
+
+        Coroutine::create(static function () use ($subscriber, $tracer): void {
             try {
                 $subscriber->run();
             } catch (Throwable $error) {
-                error_log('[realtime] relay stopped: ' . $error->getMessage());
+                if ($tracer instanceof TracerInterface) {
+                    $tracer->channel('realtime')->error('realtime.relay_stopped', ['exception' => $error::class, 'error' => $error->getMessage()]);
+                }
             }
         });
     }

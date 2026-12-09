@@ -105,7 +105,7 @@ final class SocketStandingCheckTest extends TestCase
 
         self::assertSame([], $this->sender->disconnected);
         self::assertSame(['realtime.standing_failed'], array_column($this->tracer->logs, 'message'));
-        self::assertSame('app', $this->tracer->logs[0]['channel']);
+        self::assertSame('realtime', $this->tracer->logs[0]['channel']);
     }
 
     #[Test]

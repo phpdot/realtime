@@ -92,7 +92,7 @@ final class SocketStandingCheck
         try {
             return $this->hub->closeRevoked($standing, self::ENDED, 'standing ended');
         } catch (Throwable $failure) {
-            $this->tracer()?->channel('app')->error('realtime.standing_failed', [
+            $this->tracer()?->channel('realtime')->error('realtime.standing_failed', [
                 'exception' => $failure::class,
                 'message' => $failure->getMessage(),
             ]);
