@@ -26,7 +26,7 @@ final class RowFrameTest extends TestCase
     {
         $sender = new FakeSender();
         $hub = new Hub(new TableAdapter($sender), $sender);
-        $hub->handleOpen(1, $this->createStub(ServerRequestInterface::class));
+        $hub->handleOpen(1, self::createStub(ServerRequestInterface::class));
         $hub->socket(1)?->subscribe('u:7');
         $row = new class {
             public string $id = 'p1';
@@ -51,6 +51,7 @@ final class RowFrameTest extends TestCase
             ],
             $heard[0]['data'],
         );
+        self::assertIsArray($heard[1]['data']);
         self::assertSame(['id' => 'p2'], $heard[1]['data']['row'] ?? null);
         self::assertSame(
             ['collection' => 'posts', 'action' => 'delete', 'id' => 'p1', 'modified_at' => '2026-12-08T10:00:02Z', 'row' => null],

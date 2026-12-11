@@ -70,6 +70,7 @@ final class RedisSubscriberTest extends TestCase
             function () use (&$backoffs, &$subscriber): void {
                 $backoffs++;
                 if ($backoffs >= 2) {
+                    self::assertInstanceOf(RedisSubscriber::class, $subscriber);
                     $subscriber->stop();
                 }
             },
@@ -109,6 +110,7 @@ final class RedisSubscriberTest extends TestCase
             $adapter,
             fn(): RedisSubscription => $subscription,
             function () use (&$subscriber): void {
+                self::assertInstanceOf(RedisSubscriber::class, $subscriber);
                 $subscriber->stop();
             },
         );

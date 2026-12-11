@@ -174,15 +174,17 @@ final class TagTest extends TestCase
         $otherSender = new FakeSender();
         $other = new Hub(new RedisAdapter(fn(): FakeRedis => $this->redis, $otherSender, 'nodeB'), $otherSender);
         $this->open(1)->tag('session', self::SESSION);
-        $other->handleOpen(1, $this->createStub(ServerRequestInterface::class));
-        $other->handleOpen(9, $this->createStub(ServerRequestInterface::class));
+        $other->handleOpen(1, self::createStub(ServerRequestInterface::class));
+        $other->handleOpen(9, self::createStub(ServerRequestInterface::class));
         $other->socket(9)?->tag('session', self::SESSION);
 
         $other->closeTagged('session', self::SESSION, 4401, 'signed out');
 
         self::assertSame([], $otherSender->disconnected, 'closing only publishes; each node acts when it hears it');
 
-        $envelope = $this->redis->published[array_key_last($this->redis->published)]['message'];
+        $last = array_last($this->redis->published());
+        self::assertNotNull($last);
+        $envelope = $last['message'];
         $this->adapter()->deliver($envelope);
         $otherAdapter = $other->adapter();
         self::assertInstanceOf(RedisAdapter::class, $otherAdapter);
@@ -308,7 +310,7 @@ final class TagTest extends TestCase
 
     private function open(int $fd): Socket
     {
-        $this->hub->handleOpen($fd, $this->createStub(ServerRequestInterface::class));
+        $this->hub->handleOpen($fd, self::createStub(ServerRequestInterface::class));
         $socket = $this->hub->socket($fd);
         self::assertNotNull($socket);
 

@@ -35,7 +35,12 @@ final class RedisReaperTest extends TestCase
         $this->live->heartbeatNode(30);
     }
 
-    /** Register a second node with membership, then simulate its ungraceful death. */
+    /**
+     * Register a second node with membership, then simulate its ungraceful death.
+     *
+     * @param list<string> $rooms
+     * @param null|array<string, string> $user
+     */
     private function crashNodeWith(string $nodeId, int $fd, array $rooms, null|array $user): void
     {
         $sender = new FakeSender();

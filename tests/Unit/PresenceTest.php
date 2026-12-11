@@ -190,7 +190,7 @@ final class PresenceTest extends TestCase
         $this->start('redis');
         $deadSender = new FakeSender();
         $dead = new Hub(new RedisAdapter(fn(): FakeRedis => $this->redis, $deadSender, 'dead-node'), $deadSender);
-        $dead->handleOpen(7, $this->createStub(ServerRequestInterface::class));
+        $dead->handleOpen(7, self::createStub(ServerRequestInterface::class));
         $ghost = $dead->socket(7);
         self::assertNotNull($ghost);
         $ghost->presence(['member' => 'm7']);
@@ -243,7 +243,7 @@ final class PresenceTest extends TestCase
 
     private function open(int $fd): Socket
     {
-        $this->hub->handleOpen($fd, $this->createStub(ServerRequestInterface::class));
+        $this->hub->handleOpen($fd, self::createStub(ServerRequestInterface::class));
         $socket = $this->hub->socket($fd);
         self::assertNotNull($socket);
 

@@ -134,7 +134,7 @@ final class EvictTest extends TestCase
         $this->start('redis');
         $otherSender = new FakeSender();
         $other = new Hub(new RedisAdapter(fn(): FakeRedis => $this->redis, $otherSender, 'nodeB'), $otherSender);
-        $other->handleOpen(9, $this->createStub(ServerRequestInterface::class));
+        $other->handleOpen(9, self::createStub(ServerRequestInterface::class));
         $other->socket(9)?->join('posts:p1');
         $this->open(1)->join('posts:p1');
         $this->redis->published = [];
@@ -143,7 +143,9 @@ final class EvictTest extends TestCase
 
         self::assertSame(2, $this->hub->room('posts:p1')->count(), 'evicting only publishes; each node acts when it hears it');
 
-        $envelope = $this->redis->published[array_key_last($this->redis->published)]['message'];
+        $last = array_last($this->redis->published());
+        self::assertNotNull($last);
+        $envelope = $last['message'];
         $this->redisAdapter($this->hub)->deliver($envelope);
         $this->redisAdapter($other)->deliver($envelope);
 
@@ -196,7 +198,7 @@ final class EvictTest extends TestCase
 
     private function open(int $fd): Socket
     {
-        $this->hub->handleOpen($fd, $this->createStub(ServerRequestInterface::class));
+        $this->hub->handleOpen($fd, self::createStub(ServerRequestInterface::class));
         $socket = $this->hub->socket($fd);
         self::assertNotNull($socket);
 

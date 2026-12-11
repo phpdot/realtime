@@ -24,6 +24,14 @@ final class FakeRedis implements RedisCommands
     /** @var list<array{channel: string, message: string}> */
     public array $published = [];
 
+    /**
+     * @return list<array{channel: string, message: string}>
+     */
+    public function published(): array
+    {
+        return $this->published;
+    }
+
     public function hSet(string $key, string $field, string $value): void
     {
         $this->hashes[$key][$field] = $value;

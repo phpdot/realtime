@@ -81,7 +81,9 @@ final class ProcessSenderTest extends TestCase
         $redis->published = [];
 
         $publisher->to('u:7')->emit('row.changed', ['id' => 'p1']);
-        $workerAdapter->deliver($redis->published[0]['message']);
+        $published = $redis->published();
+        self::assertArrayHasKey(0, $published);
+        $workerAdapter->deliver($published[0]['message']);
 
         self::assertSame(['row.changed'], $sockets->eventNamesTo(5));
     }

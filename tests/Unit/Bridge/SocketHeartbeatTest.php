@@ -36,7 +36,7 @@ final class SocketHeartbeatTest extends TestCase
         $this->hub = new Hub(new TableAdapter($this->sender), $this->sender);
 
         foreach ([1, 2] as $fd) {
-            $this->hub->handleOpen($fd, $this->createStub(ServerRequestInterface::class));
+            $this->hub->handleOpen($fd, self::createStub(ServerRequestInterface::class));
         }
     }
 

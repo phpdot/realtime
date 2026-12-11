@@ -130,9 +130,15 @@ final class ContainerWiringTest extends TestCase
     {
         $definitions = require dirname(__DIR__, 3) . '/di.php';
         self::assertIsArray($definitions);
+        $wired = [];
+
+        foreach ($definitions as $id => $definition) {
+            self::assertIsString($id);
+            $wired[$id] = $definition;
+        }
 
         return new ContainerBuilder()
-            ->addDefinitions($definitions)
+            ->addDefinitions($wired)
             ->addDefinitions([
                 RealtimeConfig::class => new RealtimeConfig(prefix: 'chat:rt'),
                 ServerConfig::class => new ServerConfig(nodeId: 'edge-1'),

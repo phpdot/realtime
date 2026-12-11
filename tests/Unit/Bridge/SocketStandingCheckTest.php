@@ -168,7 +168,7 @@ final class SocketStandingCheckTest extends TestCase
 
     private function open(int $fd, SocketIdentity|null $identity): void
     {
-        $this->hub->handleOpen($fd, $this->createStub(ServerRequestInterface::class));
+        $this->hub->handleOpen($fd, self::createStub(ServerRequestInterface::class));
 
         if ($identity !== null) {
             $this->hub->socket($fd)?->identify($identity);

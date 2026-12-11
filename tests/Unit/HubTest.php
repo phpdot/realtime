@@ -65,11 +65,14 @@ final class HubTest extends TestCase
         // s2's presence:here roster contains the already-present u1.
         $s2Here = $this->sender->eventsTo(2)[0]['data'];
         self::assertIsArray($s2Here);
+        self::assertIsArray($s2Here['members']);
+        self::assertIsArray($s2Here['members'][0]);
         self::assertSame('u1', $s2Here['members'][0]['id']);
 
         // s1 is told u2 joined.
         $s1Joined = $this->sender->eventsTo(1)[1]['data'];
         self::assertIsArray($s1Joined);
+        self::assertIsArray($s1Joined['presence']);
         self::assertSame('u2', $s1Joined['presence']['id']);
         self::assertSame(2, $s1Joined['fd']);
     }
@@ -222,7 +225,7 @@ final class HubTest extends TestCase
 
     private function open(int $fd): Socket
     {
-        $this->hub->handleOpen($fd, $this->createStub(ServerRequestInterface::class));
+        $this->hub->handleOpen($fd, self::createStub(ServerRequestInterface::class));
         $socket = $this->hub->socket($fd);
         self::assertNotNull($socket);
 
