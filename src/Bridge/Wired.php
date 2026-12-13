@@ -20,18 +20,19 @@ final class Wired
      * @template T of object
      *
      * @param ContainerInterface $container
-     * @param class-string<T> $id
+     * @param class-string<T> $type What the entry must be
+     * @param string|null $id The container id, when it is not the type itself (a named connection)
      *
      * @throws WiringException When the container holds something else under that id
      *
      * @return T
      */
-    public static function from(ContainerInterface $container, string $id): object
+    public static function from(ContainerInterface $container, string $type, string|null $id = null): object
     {
-        $service = $container->get($id);
+        $service = $container->get($id ?? $type);
 
-        if (!$service instanceof $id) {
-            throw WiringException::notA($id, $service);
+        if (!$service instanceof $type) {
+            throw WiringException::notA($type, $service);
         }
 
         return $service;

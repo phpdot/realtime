@@ -33,15 +33,29 @@ composer require phpdot/realtime
 
 ## Usage
 
-With `phpdot/package`, `phpdot/server` and `phpdot/redis` installed there is nothing to wire: the
-package's `di.php` builds the Redis adapter, the relay subscriber, the cluster maintenance and the
-`Hub`, and its server listeners start the relay, the maintenance, the socket heartbeat and the
-standing check. The application sets one file:
+With `phpdot/package` and `phpdot/server` installed there is nothing to wire: `RealtimeDefinitions` builds
+the adapter config/realtime.php names, the `Hub` and the cluster maintenance, and the server listeners start
+the relay, the maintenance, the socket heartbeat and the standing check. The application sets one file:
 
 ```php
 // config/realtime.php
-return ['prefix' => 'chat:rt'];
+return [
+    'prefix' => 'chat:rt',
+    'adapter' => 'redis',      // table (default: one server's workers, nothing outside) | redis (every node)
+    'connection' => null,      // the Redis connection the redis adapter uses; null for Redis's default
+];
 ```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `adapter` | `table` | `table`: a `Swoole\Table` built in the master before the fork (`Bridge\TableBeforeFork`, on server's `ServerStarting`), shared by one server's workers. `redis`: rooms and presence in Redis, a relay subscription per worker on a dedicated connection, cluster maintenance. Any other name stops the boot; `redis` without phpdot/redis too |
+| `connection` | `null` | the named Redis connection of the redis adapter |
+| `clusterHeartbeatMs` | `10000` | between two liveness beats of this node |
+| `clusterLivenessSeconds` | `30` | how long a node's liveness lasts before it counts as dead |
+| `clusterReapMs` | `15000` | between two scans for dead nodes |
+| `clusterReapLockSeconds` | `30` | how long one node holds the lock on reaping a dead node |
+
+`Sender\ProcessSender` is the one `ConnectionSenderInterface` (`#[Binds]`): every socket write goes through it.
 
 The bridges in `Bridge/` are `#[ServerListener]`s: phpdot/package finds them and the server
 subscribes them, with nothing named by the application.
@@ -54,12 +68,7 @@ subscribes them, with nothing named by the application.
   as a node and never subscribes to the relay. A worker is told it is one when it starts
   (`Bridge\WorkerSockets`), and from then on reaches its sockets through the server.
 - **To change any of it**, bind the same id in the application: its definitions load after the
-  package's. A single-node application binds `Adapter::class` to a `TableAdapter`, created
-  before the fork because `Swoole\Table` is shared memory only then:
-
-```php
-Adapter::class => singleton(fn ($c) => new TableAdapter($c->get(ProcessSender::class))),
-```
+  package's. Choosing between the two adapters is config, never a binding.
 
 Standalone, the two seams are the `Adapter` and a `ConnectionSenderInterface`:
 

@@ -27,13 +27,16 @@
     },
     "require-dev": {
         "friendsofphp/php-cs-fixer": "^3.94",
+        "phpdot/config": "^0.7",
+        "phpdot/container": "^0.7",
+        "phpdot/package": "^0.7",
+        "phpdot/pool": "^0.7",
+        "phpdot/redis": "^0.7",
+        "phpdot/server": "^0.7",
         "phpstan/phpstan": "^2.0",
         "phpstan/phpstan-strict-rules": "^2.0",
         "phpunit/phpunit": "^13.0",
-        "swoole/ide-helper": "^6.0",
-        "phpdot/server": "^0.7",
-        "phpdot/container": "^0.7",
-        "phpdot/redis": "^0.7"
+        "swoole/ide-helper": "^6.0"
     },
     "autoload": {
         "psr-4": {
@@ -64,8 +67,8 @@
         "issues": "https://github.com/phpdot/monorepo/issues"
     },
     "suggest": {
-        "phpdot/server": "Auto-starts the cluster relay and membership maintenance as ServerListeners (the Bridge classes); without it the host starts them itself.",
-        "phpdot/redis": "The Bridge adapters run the relay and maintenance over phpdot/redis connections (guarded at runtime); any client implementing the two ports works.",
-        "phpdot/container": "Autowires the singleton listener halves and loads di.php, the package's wiring over phpdot/server and phpdot/redis (the attributes and the file stay inert until read)."
+        "phpdot/container": "Autowires the container-attribute services and #[Config] DTOs declared in src (the attributes stay inert until reflected).",
+        "phpdot/redis": "The redis adapter ('adapter' => 'redis'): rooms and presence shared by every node, on a named Redis connection.",
+        "phpdot/server": "Runs the package's server listeners (sockets, heartbeat, relay, the table built before the fork)."
     }
 }

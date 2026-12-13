@@ -20,6 +20,7 @@ declare(strict_types=1);
 namespace PHPdot\Realtime\Bridge;
 
 use PHPdot\Realtime\Adapter\RedisSubscriber;
+use PHPdot\Realtime\Config\RealtimeConfig;
 use PHPdot\Server\Attribute\ServerListener;
 use PHPdot\Server\Event\WorkerExiting;
 use Psr\Container\ContainerInterface;
@@ -36,7 +37,7 @@ final class RelayHalt
      */
     public function __invoke(WorkerExiting $event): void
     {
-        if (!$this->container->has(RedisSubscriber::class)) {
+        if (Wired::from($this->container, RealtimeConfig::class)->adapter !== 'redis') {
             return;
         }
 

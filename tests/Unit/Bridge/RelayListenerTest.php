@@ -15,6 +15,7 @@ use PHPdot\Realtime\Adapter\RedisAdapter;
 use PHPdot\Realtime\Adapter\RedisSubscriber;
 use PHPdot\Realtime\Adapter\TableAdapter;
 use PHPdot\Realtime\Bridge\RelayListener;
+use PHPdot\Realtime\Config\RealtimeConfig;
 use PHPdot\Realtime\Contract\Adapter;
 use PHPdot\Realtime\Contract\RedisSubscription;
 use PHPdot\Realtime\Tests\Support\FakeContainer;
@@ -34,32 +35,29 @@ final class RelayListenerTest extends TestCase
     private int $subscriptions = 0;
 
     #[Test]
-    public function itSubscribesWhenTheAdapterIsRedis(): void
+    public function itSubscribesWhenTheConfigNamesTheRedisAdapter(): void
     {
         $adapter = $this->redisAdapter();
 
-        $this->started([Adapter::class => $adapter, RedisSubscriber::class => $this->subscriber($adapter)]);
+        $this->started([
+            RealtimeConfig::class => new RealtimeConfig(adapter: 'redis'),
+            Adapter::class => $adapter,
+            RedisSubscriber::class => $this->subscriber($adapter),
+        ]);
 
         self::assertGreaterThanOrEqual(1, $this->subscriptions);
     }
 
     #[Test]
-    public function itSubscribesWhenOnlyTheSubscriberIsBound(): void
-    {
-        $this->started([RedisSubscriber::class => $this->subscriber($this->redisAdapter())]);
-
-        self::assertGreaterThanOrEqual(1, $this->subscriptions);
-    }
-
-    #[Test]
-    public function itStaysOutWhenTheApplicationRunsOnASingleNodeAdapter(): void
+    public function itStaysOutWhenTheConfigNamesTheTableAdapter(): void
     {
         $this->started([
-            Adapter::class => new TableAdapter(new FakeSender()),
+            RealtimeConfig::class => new RealtimeConfig(),
+            Adapter::class => new TableAdapter(new FakeSender(), 16, 16),
             RedisSubscriber::class => $this->subscriber($this->redisAdapter()),
         ]);
 
-        self::assertSame(0, $this->subscriptions);
+        self::assertSame(0, $this->subscriptions, 'a subscriber left bound is not a reason to relay');
     }
 
     /**

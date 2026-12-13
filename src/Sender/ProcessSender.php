@@ -16,10 +16,12 @@ declare(strict_types=1);
 
 namespace PHPdot\Realtime\Sender;
 
+use PHPdot\Container\Attribute\Binds;
 use PHPdot\Container\Attribute\Singleton;
 use PHPdot\Contracts\Server\ConnectionSenderInterface;
 
 #[Singleton]
+#[Binds(ConnectionSenderInterface::class)]
 final class ProcessSender implements ConnectionSenderInterface
 {
     private ConnectionSenderInterface $sockets;

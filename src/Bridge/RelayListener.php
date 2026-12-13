@@ -27,9 +27,8 @@ declare(strict_types=1);
 namespace PHPdot\Realtime\Bridge;
 
 use PHPdot\Contracts\Logs\TracerInterface;
-use PHPdot\Realtime\Adapter\RedisAdapter;
 use PHPdot\Realtime\Adapter\RedisSubscriber;
-use PHPdot\Realtime\Contract\Adapter;
+use PHPdot\Realtime\Config\RealtimeConfig;
 use PHPdot\Server\Attribute\ServerListener;
 use PHPdot\Server\Event\WorkerStarted;
 use Psr\Container\ContainerInterface;
@@ -48,11 +47,7 @@ final class RelayListener
      */
     public function __invoke(WorkerStarted $event): void
     {
-        if (!class_exists(\PHPdot\Redis\RedisConnection::class) || !$this->container->has(RedisSubscriber::class)) {
-            return;
-        }
-
-        if ($this->container->has(Adapter::class) && !$this->container->get(Adapter::class) instanceof RedisAdapter) {
+        if (Wired::from($this->container, RealtimeConfig::class)->adapter !== 'redis') {
             return;
         }
 
