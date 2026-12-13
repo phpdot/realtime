@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * The package's di.php is all an application served over Redis needs: it sets a prefix and
+ * The package's provider is all an application served over Redis needs: it sets a prefix and
  * resolves the hub and the listeners.
  *
  * @author Omar Hamdan <omar@phpdot.com>
@@ -41,6 +41,7 @@ use PHPdot\Realtime\Sender\ProcessSender;
 use PHPdot\Realtime\Tests\Support\FakeContainer;
 use PHPdot\Realtime\Tests\Support\FakeSender;
 use PHPdot\Redis\Config\RedisConnectionsConfig;
+use PHPdot\Redis\Exception\RedisException;
 use PHPdot\Server\BootId;
 use PHPdot\Server\Config\HttpServerConfig;
 use PHPdot\Server\Config\ServerConfig;
@@ -184,6 +185,15 @@ final class ContainerWiringTest extends TestCase
         );
 
         self::assertSame([ConnectionSenderInterface::class], $binds, "the sender every socket write goes through; server's registry binds nothing");
+    }
+
+    #[Test]
+    public function aConnectionRedisDoesNotDefineStopsTheBoot(): void
+    {
+        $this->expectException(RedisException::class);
+        $this->expectExceptionMessage("config/realtime.php names the Redis connection 'mistyped'");
+
+        $this->container(['adapter' => 'redis', 'connection' => 'mistyped']);
     }
 
     /**

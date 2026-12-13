@@ -74,8 +74,12 @@ final class RealtimeDefinitions implements DefinitionsProviderInterface
             throw InvalidConfigurationException::forField('adapter', 'the redis adapter needs phpdot/redis; install it or choose "table"');
         }
 
+        if (!class_exists(BootId::class)) {
+            throw InvalidConfigurationException::forField('adapter', 'the redis adapter names each node by its server (host, port, boot); install phpdot/server or choose "table"');
+        }
+
         $connection = $realtime->connection;
-        $id = RedisConnectionsConfig::id($connection);
+        $id = $config->dto('redis', RedisConnectionsConfig::class)->idOf($connection, 'config/realtime.php');
 
         $definitions[RedisAdapter::class] = singleton(static fn(ContainerInterface $c): RedisAdapter => new RedisAdapter(
             connect: static fn(): RedisCommands => new RedisConnectionCommands(

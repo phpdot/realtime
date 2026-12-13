@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * Takes a service from the container for the package's di.php, as the class it was asked for.
+ * Takes a service from the container for the package's provider, as the class it was asked for.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
