@@ -8,7 +8,7 @@ declare(strict_types=1);
  * config/realtime.php; it overrides any of these by binding the same id.
  *
  * The node id is the server's cluster identity and its boot id, so every worker of one start
- * is the same node. The application binds the BootId instance before the workers fork.
+ * is the same node: BootId is a singleton minted in the master before the workers fork.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT

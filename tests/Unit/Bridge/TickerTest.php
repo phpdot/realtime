@@ -18,6 +18,8 @@ use Swoole\Coroutine;
 
 use function Swoole\Coroutine\run;
 
+use Swoole\Timer;
+
 final class TickerTest extends TestCase
 {
     #[Test]
@@ -66,6 +68,25 @@ final class TickerTest extends TestCase
 
         self::assertTrue($cancelled);
         self::assertFalse($finished);
+    }
+
+    #[Test]
+    public function haltLeavesNoTimerBehindEvenWithABeatInFlight(): void
+    {
+        $left = -1;
+
+        run(static function () use (&$left): void {
+            $ticker = new Ticker();
+            $ticker->every(10, static function (): void {
+                Coroutine::sleep(5);
+            });
+
+            Coroutine::sleep(0.03);
+            $ticker->halt();
+            $left = iterator_count(Timer::list());
+        });
+
+        self::assertSame(0, $left, 'neither the tick nor the beat\'s watchdog is left to hold an exiting worker');
     }
 
     #[Test]

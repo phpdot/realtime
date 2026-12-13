@@ -47,9 +47,8 @@ The bridges in `Bridge/` are `#[ServerListener]`s: phpdot/package finds them and
 subscribes them, with nothing named by the application.
 
 - **The node id** is the server's cluster identity (`ServerConfig::$nodeId`, or `hostname:port`)
-  followed by the server's `BootId`. Every worker of one start must be the same node, so the
-  application binds the `BootId` **instance** before the workers fork, as phpdot/server
-  describes.
+  followed by the server's `BootId`. Every worker of one start is the same node: `BootId` is a
+  singleton minted in the master before the workers fork, as phpdot/server describes.
 - **A process that holds no sockets** — a console command, a queue worker — gets the same
   `Hub` and can only publish: every worker then delivers to its own sockets. It never registers
   as a node and never subscribes to the relay. A worker is told it is one when it starts
