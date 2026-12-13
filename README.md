@@ -43,8 +43,8 @@ standing check. The application sets one file:
 return ['prefix' => 'chat:rt'];
 ```
 
-and adds `vendor/phpdot/realtime/src/Bridge` to the directories the server's listeners are
-discovered in.
+The bridges in `Bridge/` are `#[ServerListener]`s: phpdot/package finds them and the server
+subscribes them, with nothing named by the application.
 
 - **The node id** is the server's cluster identity (`ServerConfig::$nodeId`, or `hostname:port`)
   followed by the server's `BootId`. Every worker of one start must be the same node, so the
@@ -166,8 +166,7 @@ A laptop asleep or a dropped network leaves a half-open connection. With `phpdot
 return ['heartbeatSeconds' => 15, 'silentAfterSeconds' => 30];
 ```
 
-Both values are the defaults. Add `vendor/phpdot/realtime/src/Bridge` to the directories the
-server's listeners are discovered in.
+Both values are the defaults.
 
 ### Sessions that ended on their own
 
