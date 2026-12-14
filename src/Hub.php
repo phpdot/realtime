@@ -20,6 +20,7 @@ declare(strict_types=1);
 namespace PHPdot\Realtime;
 
 use Closure;
+use PHPdot\Contracts\Realtime\SocketIdentity;
 use PHPdot\Contracts\Realtime\SocketStandingInterface;
 use PHPdot\Contracts\Server\ConnectionSenderInterface;
 use PHPdot\Realtime\Contract\Adapter;
@@ -332,9 +333,20 @@ final class Hub
                 continue;
             }
 
-            $fdsOf[$identity->id][] = $fd;
+            $key = self::standingKey($identity);
 
-            $identities[$identity->id . "\0" . json_encode($identity->attributes, JSON_THROW_ON_ERROR)] = $identity;
+            if ($key === null) {
+                continue;
+            }
+
+            $fdsOf[$key][] = $fd;
+            $identities[$key] ??= $identity;
+        }
+
+        $keyOf = [];
+
+        foreach ($identities as $key => $identity) {
+            $keyOf[spl_object_id($identity)] = $key;
         }
 
         if ($identities === []) {
@@ -343,8 +355,18 @@ final class Hub
 
         $closed = 0;
 
-        foreach (array_unique($standing->revoked(array_values($identities))) as $id) {
-            foreach ($fdsOf[$id] ?? [] as $fd) {
+        $revoked = [];
+
+        foreach ($standing->revoked(array_values($identities)) as $identity) {
+            $key = $keyOf[spl_object_id($identity)] ?? self::standingKey($identity);
+
+            if ($key !== null) {
+                $revoked[$key] = true;
+            }
+        }
+
+        foreach (array_keys($revoked) as $key) {
+            foreach ($fdsOf[$key] ?? [] as $fd) {
                 if ($this->sender->disconnect($fd, $code, $reason)) {
                     $closed++;
                 }
@@ -477,5 +499,19 @@ final class Hub
     public function disconnectFd(int $fd, int $code, string $reason): void
     {
         $this->sender->disconnect($fd, $code, $reason);
+    }
+
+    /**
+     * One identity as the standing check tells them apart: its id with every attribute, in name order, so two
+     * devices of one user (two sessions) are two identities. Null for attributes that cannot be written down: that
+     * socket alone is left out of the check, never the worker's other sockets.
+     */
+    private static function standingKey(SocketIdentity $identity): string|null
+    {
+        $attributes = $identity->attributes;
+        ksort($attributes);
+        $written = json_encode($attributes);
+
+        return $written === false ? null : $identity->id . "\0" . $written;
     }
 }

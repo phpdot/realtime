@@ -54,7 +54,7 @@ final class SocketStandingCheckTest extends TestCase
         $this->open(1, new SocketIdentity('u1', ['session' => 's1']));
         $this->open(2, new SocketIdentity('u1', ['session' => 's1']));
         $this->open(3, new SocketIdentity('u2'));
-        $this->standing->revoked = ['u1'];
+        $this->standing->revoked = [new SocketIdentity('u1', ['session' => 's1'])];
 
         self::assertSame(2, $this->check()->beat());
 
@@ -62,6 +62,41 @@ final class SocketStandingCheckTest extends TestCase
             [['fd' => 1, 'code' => 4401, 'reason' => 'standing ended'], ['fd' => 2, 'code' => 4401, 'reason' => 'standing ended']],
             $this->sender->disconnected,
         );
+    }
+
+    #[Test]
+    public function signingOutOnOneDeviceLeavesTheSameUsersOtherDeviceOpen(): void
+    {
+        $this->open(1, new SocketIdentity('u1', ['session' => 'phone']));
+        $this->open(2, new SocketIdentity('u1', ['session' => 'laptop']));
+        $this->standing->revoked = [new SocketIdentity('u1', ['session' => 'phone'])];
+
+        self::assertSame(1, $this->check()->beat());
+        self::assertSame([1], array_column($this->sender->disconnected, 'fd'));
+    }
+
+    #[Test]
+    public function anAnswerRebuiltWithItsAttributesInAnotherOrderStillClosesItsSockets(): void
+    {
+        $this->open(1, new SocketIdentity('u1', ['session' => 's1', 'locale' => 'en']));
+        $this->open(2, new SocketIdentity('u1', ['session' => 's2', 'locale' => 'en']));
+        $this->standing->revoked = [new SocketIdentity('u1', ['locale' => 'en', 'session' => 's1'])];
+        $this->standing->rebuilds = true;
+
+        self::assertSame(1, $this->check()->beat());
+        self::assertSame([1], array_column($this->sender->disconnected, 'fd'));
+    }
+
+    #[Test]
+    public function aSocketWhoseAttributesCannotBeWrittenIsLeftOutAlone(): void
+    {
+        $this->open(1, new SocketIdentity('u1', ['session' => 's1', 'weight' => INF]));
+        $this->open(2, new SocketIdentity('u2', ['session' => 's2']));
+        $this->standing->revoked = [new SocketIdentity('u2', ['session' => 's2'])];
+
+        self::assertSame(1, $this->check()->beat());
+        self::assertSame([2], array_column($this->sender->disconnected, 'fd'));
+        self::assertSame(['u2'], array_map(static fn(SocketIdentity $asked): string => $asked->id, $this->standing->asked[0] ?? []), 'the other socket is still asked about');
     }
 
     #[Test]
@@ -87,7 +122,7 @@ final class SocketStandingCheckTest extends TestCase
     {
         $this->open(1, null);
         $this->open(2, new SocketIdentity(''));
-        $this->standing->revoked = [''];
+        $this->standing->revoked = [new SocketIdentity('')];
 
         self::assertSame(0, $this->check()->beat());
 
@@ -112,7 +147,7 @@ final class SocketStandingCheckTest extends TestCase
     public function anAnswerNamingAnIdentityNobodyHasClosesNothing(): void
     {
         $this->open(1, new SocketIdentity('u1'));
-        $this->standing->revoked = ['u9'];
+        $this->standing->revoked = [new SocketIdentity('u9')];
 
         self::assertSame(0, $this->check()->beat());
         self::assertSame([], $this->sender->disconnected);
@@ -142,7 +177,7 @@ final class SocketStandingCheckTest extends TestCase
     public function onceStartedItChecksOnItsOwnUntilHalted(): void
     {
         $this->open(1, new SocketIdentity('u1'));
-        $this->standing->revoked = ['u1'];
+        $this->standing->revoked = [new SocketIdentity('u1')];
         $check = $this->check(new RealtimeConfig(standingSeconds: 1));
 
         run(function () use ($check): void {

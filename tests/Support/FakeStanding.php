@@ -23,7 +23,12 @@ final class FakeStanding implements SocketStandingInterface
     public bool $broken = false;
 
     /**
-     * @param list<string> $revoked
+     * Answers new identity objects instead of the ones it was given, as another implementer may.
+     */
+    public bool $rebuilds = false;
+
+    /**
+     * @param list<SocketIdentity> $revoked The identities whose standing ended
      */
     public function __construct(public array $revoked = []) {}
 
@@ -35,6 +40,18 @@ final class FakeStanding implements SocketStandingInterface
             throw new RuntimeException('the session store is unreachable');
         }
 
-        return $this->revoked;
+        $ended = array_values(array_filter($identities, fn(SocketIdentity $identity): bool => array_any(
+            $this->revoked,
+            static function (SocketIdentity $revoked) use ($identity): bool {
+                $given = $identity->attributes;
+                $named = $revoked->attributes;
+                ksort($given);
+                ksort($named);
+
+                return $revoked->id === $identity->id && $given === $named;
+            },
+        )));
+
+        return $this->rebuilds ? array_map(static fn(SocketIdentity $identity): SocketIdentity => new SocketIdentity($identity->id, array_reverse($identity->attributes, true)), $ended) : $ended;
     }
 }

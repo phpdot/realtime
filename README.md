@@ -181,14 +181,16 @@ Both values are the defaults.
 A sign-out closes its sockets at once with a tag. For what nothing announces — a session that
 expired, an account disabled elsewhere — bind `PHPdot\Contracts\Realtime\SocketStandingInterface`
 and `Bridge\SocketStandingCheck` asks it every `standingSeconds` (30), once per worker with every
-identity together, and closes the sockets of the ids it returns with code 4401:
+identity together, and closes with code 4401 the sockets of the identities it returns. It answers
+identities, never bare ids: one user on two devices is two identities (their attributes differ), and
+only the one whose standing ended is closed:
 
 ```php
 final readonly class SessionsStanding implements SocketStandingInterface
 {
     public function revoked(array $identities): array
     {
-        // one query for all of them; return the ids no longer allowed
+        // one query for all of them; return those of the given identities no longer allowed
     }
 }
 ```
