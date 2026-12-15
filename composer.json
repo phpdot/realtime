@@ -37,7 +37,8 @@
         "phpstan/phpstan-strict-rules": "^2.0",
         "phpunit/phpunit": "^13.0",
         "swoole/ide-helper": "^6.0",
-        "ext-msgpack": "*"
+        "ext-msgpack": "*",
+        "phpdot/template": "^0.7"
     },
     "autoload": {
         "psr-4": {
@@ -71,6 +72,7 @@
         "phpdot/container": "Autowires the container-attribute services and #[Config] DTOs declared in src (the attributes stay inert until reflected).",
         "phpdot/redis": "The redis adapter ('adapter' => 'redis'): rooms and presence shared by every node, on a named Redis connection.",
         "phpdot/server": "Runs the package's server listeners (sockets, heartbeat, relay, the table built before the fork).",
-        "ext-msgpack": "The msgpack encoding of the frames on the line ('encoding' => 'msgpack'): without it the boot stops."
+        "ext-msgpack": "The msgpack encoding of the frames on the line ('encoding' => 'msgpack'): without it the boot stops.",
+        "phpdot/template": "Gives templates live_encoding(), so a layout tells the page the encoding of the frames (the extension stays inert without it)."
     }
 }

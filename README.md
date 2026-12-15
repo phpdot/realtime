@@ -67,6 +67,10 @@ the sender names): a page sends plain values, as with JSON. It makes frames unre
 is no secrecy: TLS protects the line, and the rooms and each answer's checks protect the data. Compression is the
 server's (`websocketCompression`, permessage-deflate) and applies to both encodings.
 
+With phpdot/template installed, templates get `live_encoding()` (`Twig\LiveEncodingExtension`): a layout prints it for
+the page (`<html data-live-encoding="{{ live_encoding() }}">`), so the page speaks the server's encoding and never
+guesses.
+
 `Sender\ProcessSender` is the one `ConnectionSenderInterface` (`#[Binds]`): every socket write goes through it.
 
 The bridges in `Bridge/` are `#[ServerListener]`s: phpdot/package finds them and the server
