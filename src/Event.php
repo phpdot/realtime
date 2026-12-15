@@ -3,11 +3,11 @@
 declare(strict_types=1);
 
 /**
- * Event — encode/decode the JSON wire frame {"event":"...","data":...}.
+ * Event — encode/decode the JSON frame {"event":"...","data":...}.
  *
- * Plain JSON text frames over WebSocket. Any client (new WebSocket(...), websocat,
- * raw socket) can speak this — no engine.io, no library lock-in. This envelope is
- * a real-time convention; the transport stays payload-agnostic.
+ * Inside the server every frame is this JSON envelope: no engine.io, no library lock-in.
+ * On the line it travels as that JSON (text frames) or packed as MessagePack (binary
+ * frames), as Wire and the configured encoding decide.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
@@ -41,8 +41,18 @@ final class Event
      */
     public static function decode(string $raw): null|array
     {
-        $decoded = json_decode($raw, true);
+        return self::read(json_decode($raw, true));
+    }
 
+    /**
+     * Read an already decoded frame (from JSON or MessagePack) into event + channel + data + ack.
+     *
+     * @param mixed $decoded
+     *
+     * @return array{event: string, channel: string|null, data: mixed, ack: int|null}|null Null if it is not a frame.
+     */
+    public static function read(mixed $decoded): null|array
+    {
         if (!is_array($decoded) || !isset($decoded['event']) || !is_string($decoded['event'])) {
             return null;
         }

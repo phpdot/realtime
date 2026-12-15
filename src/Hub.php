@@ -9,7 +9,7 @@ declare(strict_types=1);
  *
  * The Hub is driven by the transport's WebSocket handler via
  * handleOpen/handleMessage/handleClose. On open → creates a Socket, fires
- * onConnection handlers. On message → decodes the JSON frame and fires the
+ * onConnection handlers. On message → reads the frame in the line's encoding (Wire) and fires the
  * socket's on() handlers (channel routing is a Router concern, layered above).
  * On close → cleanup + presence:left.
  *
@@ -53,11 +53,25 @@ final class Hub
      *
      * @param Adapter $adapter Room/presence backend (Table or Redis).
      * @param ConnectionSenderInterface $sender Pushes frames to a local connection by fd.
+     * @param Wire $wire The line's encoding, to read what a page sends
      */
     public function __construct(
         private readonly Adapter $adapter,
         private readonly ConnectionSenderInterface $sender,
+        private readonly Wire $wire = new Wire(),
     ) {}
+
+    /**
+     * Read a frame a page sent, in the line's encoding.
+     *
+     * @param string $raw
+     *
+     * @return array{event: string, channel: string|null, data: mixed, ack: int|null}|null Null if it is not a frame.
+     */
+    public function receive(string $raw): null|array
+    {
+        return $this->wire->receive($raw);
+    }
 
     /**
      * The adapter (for Socket/BroadcastOperator to access).
@@ -108,7 +122,7 @@ final class Hub
 
         $this->touch($fd);
 
-        $decoded = Event::decode($data);
+        $decoded = $this->wire->receive($data);
 
         if ($decoded === null) {
             return;

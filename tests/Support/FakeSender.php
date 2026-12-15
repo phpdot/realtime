@@ -19,15 +19,19 @@ final class FakeSender implements ConnectionSenderInterface
     /** @var array<int, list<string>> fd → raw frames pushed. */
     public array $sent = [];
 
+    /** @var array<int, list<bool>> fd → whether each pushed frame was binary. */
+    public array $binary = [];
+
     /** @var list<array{fd: int, code: int, reason: string}> */
     public array $disconnected = [];
 
     /** @var list<int> fds sent a PING. */
     public array $pinged = [];
 
-    public function pushWs(int $fd, string $frame): bool
+    public function pushWs(int $fd, string $frame, bool $binary = false): bool
     {
         $this->sent[$fd][] = $frame;
+        $this->binary[$fd][] = $binary;
 
         return true;
     }

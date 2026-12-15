@@ -43,6 +43,7 @@ return [
     'prefix' => 'chat:rt',
     'adapter' => 'redis',      // table (default: one server's workers, nothing outside) | redis (every node)
     'connection' => null,      // the Redis connection the redis adapter uses; null for Redis's default
+    'encoding' => 'msgpack',   // json (default: text frames) | msgpack (binary frames)
 ];
 ```
 
@@ -54,6 +55,17 @@ return [
 | `clusterLivenessSeconds` | `30` | how long a node's liveness lasts before it counts as dead |
 | `clusterReapMs` | `15000` | between two scans for dead nodes |
 | `clusterReapLockSeconds` | `30` | how long one node holds the lock on reaping a dead node |
+| `encoding` | `json` | how frames travel between a page and the server: `json` (text frames) or `msgpack` (the same frame packed, in binary frames; needs the msgpack extension). Any other name stops the boot; `msgpack` without the extension too. The page must be told the same one |
+
+### The frames on the line
+
+Inside the server a frame is always the JSON of `Event::encode` (rooms, the Redis bus between nodes, the adapters).
+`Wire` gives it the line's encoding at the one place frames leave a process (`Sender\ProcessSender::pushWs`), and
+reads what a page sends in that encoding (`Hub::receive`). A frame sent to many sockets in a row is packed once.
+MessagePack from a page is read in its portable form only, never PHP's own (which would build an object of any class
+the sender names): a page sends plain values, as with JSON. It makes frames unreadable at a glance in the browser, it
+is no secrecy: TLS protects the line, and the rooms and each answer's checks protect the data. Compression is the
+server's (`websocketCompression`, permessage-deflate) and applies to both encodings.
 
 `Sender\ProcessSender` is the one `ConnectionSenderInterface` (`#[Binds]`): every socket write goes through it.
 

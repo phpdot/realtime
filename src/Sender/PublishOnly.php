@@ -17,7 +17,7 @@ use PHPdot\Contracts\Server\ConnectionSenderInterface;
 
 final class PublishOnly implements ConnectionSenderInterface
 {
-    public function pushWs(int $fd, string $frame): bool
+    public function pushWs(int $fd, string $frame, bool $binary = false): bool
     {
         return false;
     }

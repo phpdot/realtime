@@ -51,9 +51,12 @@ final class RealtimeDefinitions implements DefinitionsProviderInterface
         $realtime = $config->dto('realtime', RealtimeConfig::class);
 
         $definitions = [
+            Wire::class => singleton(static fn(): Wire => new Wire($realtime->encoding)),
+            ProcessSender::class => singleton(static fn(ContainerInterface $c): ProcessSender => new ProcessSender(Wired::from($c, Wire::class))),
             Hub::class => singleton(static fn(ContainerInterface $c): Hub => new Hub(
                 Wired::from($c, Adapter::class),
                 Wired::from($c, ProcessSender::class),
+                Wired::from($c, Wire::class),
             )),
             ClusterMaintenance::class => singleton(static fn(ContainerInterface $c): ClusterMaintenance => new ClusterMaintenance(
                 Wired::from($c, Adapter::class),

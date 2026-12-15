@@ -5,7 +5,8 @@ declare(strict_types=1);
 /**
  * The prefix of everything this application keeps and publishes for its sockets, how often
  * each worker pings them, how long one may stay silent, and how often it asks whether their
- * identities still stand; which adapter keeps rooms and presence, and how a cluster of nodes is kept.
+ * identities still stand; which adapter keeps rooms and presence, how a cluster of nodes is kept, and how the frames
+ * a page and the server exchange are encoded.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
@@ -25,6 +26,11 @@ final readonly class RealtimeConfig
     public const array ADAPTERS = ['table', 'redis'];
 
     /**
+     * The encodings of the frames on the line: JSON text frames, or MessagePack binary frames.
+     */
+    public const array ENCODINGS = ['json', 'msgpack'];
+
+    /**
      * @param string $prefix Prefix of the keys and the channel; two applications on one store must differ
      * @param int $heartbeatSeconds Seconds between two rounds of pings
      * @param int $silentAfterSeconds Seconds without a frame after which a socket is closed
@@ -35,6 +41,8 @@ final readonly class RealtimeConfig
      * @param int $clusterLivenessSeconds Seconds a node's liveness lasts before it counts as dead
      * @param int $clusterReapMs Milliseconds between two scans for dead nodes
      * @param int $clusterReapLockSeconds Seconds one node holds the lock on reaping a dead node
+     * @param string $encoding How frames travel between the page and the server: json (text frames) or msgpack (binary
+     *                         frames, the same frame packed; needs the msgpack extension). The page must speak the same one.
      */
     public function __construct(
         public string $prefix = 'rt',
@@ -47,7 +55,16 @@ final readonly class RealtimeConfig
         public int $clusterLivenessSeconds = 30,
         public int $clusterReapMs = 15_000,
         public int $clusterReapLockSeconds = 30,
+        public string $encoding = 'json',
     ) {
+        if (!in_array($encoding, self::ENCODINGS, true)) {
+            throw InvalidConfigurationException::forField('encoding', 'it must be one of ' . implode(', ', self::ENCODINGS) . ", \"{$encoding}\" given");
+        }
+
+        if ($encoding === 'msgpack' && !function_exists('msgpack_pack')) {
+            throw InvalidConfigurationException::forField('encoding', 'msgpack needs the msgpack extension; install it or choose "json"');
+        }
+
         if (!in_array($adapter, self::ADAPTERS, true)) {
             throw InvalidConfigurationException::forField('adapter', 'it must be one of ' . implode(', ', self::ADAPTERS) . ", \"{$adapter}\" given");
         }

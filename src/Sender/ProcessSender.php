@@ -10,6 +10,9 @@ declare(strict_types=1);
  * console command and for the server's master before it forks. The server tells a worker it
  * started; that is when {@see self::reach()} is called.
  *
+ * Every frame leaves the process here, so here it takes the line's encoding ({@see Wire}): a frame given as JSON goes
+ * out as JSON text or as packed MessagePack in a binary frame.
+ *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
  */
@@ -19,6 +22,7 @@ namespace PHPdot\Realtime\Sender;
 use PHPdot\Container\Attribute\Binds;
 use PHPdot\Container\Attribute\Singleton;
 use PHPdot\Contracts\Server\ConnectionSenderInterface;
+use PHPdot\Realtime\Wire;
 
 #[Singleton]
 #[Binds(ConnectionSenderInterface::class)]
@@ -26,7 +30,10 @@ final class ProcessSender implements ConnectionSenderInterface
 {
     private ConnectionSenderInterface $sockets;
 
-    public function __construct()
+    /**
+     * @param Wire $wire The line's encoding
+     */
+    public function __construct(private readonly Wire $wire = new Wire())
     {
         $this->sockets = new PublishOnly();
     }
@@ -43,9 +50,17 @@ final class ProcessSender implements ConnectionSenderInterface
         $this->sockets = $sockets;
     }
 
-    public function pushWs(int $fd, string $frame): bool
+    /**
+     * Push a frame in the line's encoding: $frame is the JSON of Event::encode. A payload already encoded for the
+     * line is pushed as given with $binary true.
+     */
+    public function pushWs(int $fd, string $frame, bool $binary = false): bool
     {
-        return $this->sockets->pushWs($fd, $frame);
+        if ($binary) {
+            return $this->sockets->pushWs($fd, $frame, true);
+        }
+
+        return $this->sockets->pushWs($fd, $this->wire->send($frame), $this->wire->binary());
     }
 
     public function pingWs(int $fd): bool
