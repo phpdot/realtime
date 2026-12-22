@@ -42,6 +42,19 @@ final class FakeRedis implements RedisCommands
         unset($this->hashes[$key][$field]);
     }
 
+    public function hTake(string $key, string $field): bool
+    {
+        if (!isset($this->hashes[$key][$field])) {
+            return false;
+        }
+
+        unset($this->hashes[$key][$field]);
+
+        return true;
+    }
+
+    public function expire(string $key, int $ttlSeconds): void {}
+
     public function hGet(string $key, string $field): null|string
     {
         return $this->hashes[$key][$field] ?? null;

@@ -55,6 +55,8 @@ return [
 | `clusterLivenessSeconds` | `30` | how long a node's liveness lasts before it counts as dead |
 | `clusterReapMs` | `15000` | between two scans for dead nodes |
 | `clusterReapLockSeconds` | `30` | how long one node holds the lock on reaping a dead node |
+| `presenceLeaveSeconds` | `5` | how long a closed socket's `presence:left` waits for its person to come back to the room; `0` tells at once. See [A reload is not a departure](#a-reload-is-not-a-departure) |
+| `presencePerson` | `member` | the presence key whose value says who the person is; a socket that shows none is told left at once |
 | `encoding` | `json` | how frames travel between a page and the server: `json` (text frames) or `msgpack` (the same frame packed, in binary frames; needs the msgpack extension). Any other name stops the boot; `msgpack` without the extension too. The page must be told the same one |
 
 ### The frames on the line
@@ -153,6 +155,37 @@ a room records only who is in it — so an update is what every room reads from 
 
 `$hub->room($name)->members()` reads who is in a room, across nodes, with what each shows now.
 `TableAdapter` keeps `presenceBytes` (1024) per connection and refuses more.
+
+#### A reload is not a departure
+
+A reload closes the socket and opens another a moment later. Told as it happens, the room would
+see the person leave and join again. So when a socket that was seen in a room closes, its
+`presence:left` waits `presenceLeaveSeconds` (5). If the same person joins the room again in that
+time, on any worker or node, the room is told neither: no `left` for the old socket, no `joined`
+for the new one. If nobody comes back, `left` is told once the wait is over.
+
+"The same person" is what the application names: the value of the presence key `presencePerson`
+(`member` by default). A socket whose presence has no such key is told left at once, as before;
+so is one that leaves a room or is evicted (only a close waits).
+
+How it holds across workers and nodes: on close, the worker records the departure in the adapter,
+keyed by the room and a hash of the person (`TableAdapter`: a table shared by the workers;
+`RedisAdapter`: a hash `{prefix}:leaving:{hash}` with a field per connection and an expiry). A
+join of the same person in that room takes one waiting departure with an atomic delete (the
+table's `del()`, Redis's `HDEL`): exactly one taker wins, so a departure is cancelled once. The
+worker that recorded it checks once a second (`Bridge\PresenceDepartures`) and, when the wait is
+over, takes it the same way: still there means nobody came back, and the room hears `left`. A
+worker that exits tells its waiting departures at once; one that dies leaves an entry that
+expires and is never taken for a return.
+
+A page with a person keys what it shows by the person (the `presencePerson` value), not by `fd`:
+after a reload the room is told nothing, and the person's later `updated` and `left` name the new
+socket. So `left` means the person is gone from the room: when the wait is over and another socket
+of theirs is still seen there (a second tab), nothing is told. If the new socket of a reload joins
+before the old one has closed, there is nothing to cancel yet: the room hears `joined` again for
+the same person (a page keyed by person just keeps them), and no `left`, since the person is still
+there. A departure the adapter cannot keep (`TableAdapter`'s `maxDepartures`, 4096, full after a
+sweep of the stale rows) is told at once.
 
 ### Closing sockets later: tags
 

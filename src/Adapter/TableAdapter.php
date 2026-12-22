@@ -48,12 +48,21 @@ final class TableAdapter implements Adapter
     private Table $rooms;
 
     /**
+     * Departures waiting to be told, one row per closed connection, shared by every worker so a return on another
+     * worker finds them.
+     *
+     * @var Table<array<string, int|string>>
+     */
+    private Table $departures;
+
+    /**
      * Back rooms and presence for a single node in shared Swoole tables.
      *
      * @param int $maxConnections Table capacity for connections.
      * @param int $maxRooms Table capacity for rooms.
      * @param int $presenceBytes Width of what one connection shows, as JSON.
      * @param ConnectionSenderInterface $sender Pushes frames to a local connection by fd.
+     * @param int $maxDepartures Table capacity for departures waiting to be told.
      */
     public function __construct(
         private readonly ConnectionSenderInterface $sender,
@@ -61,6 +70,7 @@ final class TableAdapter implements Adapter
         int $maxRooms = 5000,
         private readonly int $presenceBytes = 1024,
         private readonly int $tagsBytes = 1024,
+        private readonly int $maxDepartures = 4096,
     ) {
         $this->connections = new Table($maxConnections);
         $this->connections->column('tags', Table::TYPE_STRING, $tagsBytes);
@@ -71,6 +81,11 @@ final class TableAdapter implements Adapter
         $this->rooms = new Table($maxRooms);
         $this->rooms->column('fds', Table::TYPE_STRING, 8192);
         $this->rooms->create();
+
+        $this->departures = new Table($maxDepartures);
+        $this->departures->column('group', Table::TYPE_STRING, 40);
+        $this->departures->column('until', Table::TYPE_INT);
+        $this->departures->create();
     }
 
     public function add(int $fd, array $rooms, bool $seen = false): void
@@ -350,6 +365,65 @@ final class TableAdapter implements Adapter
         }
     }
 
+    public function depart(string $room, string $person, int $fd, int $seconds): bool
+    {
+        $key = self::departureKey($room, $person, $fd);
+        $row = ['group' => self::departureGroup($room, $person), 'until' => time() + $seconds];
+
+        if ($this->departures->count() >= $this->maxDepartures) {
+            /**
+             * Full: the rows a dead worker left behind are swept; still full, the departure is refused, not lost.
+             */
+            $stale = time() - 60;
+
+            foreach ($this->departures as $old => $kept) {
+                $until = $kept['until'] ?? 0;
+
+                if (is_int($until) && $until < $stale) {
+                    $this->departures->del($old);
+                }
+            }
+
+            if ($this->departures->count() >= $this->maxDepartures) {
+                return false;
+            }
+        }
+
+        return $this->departures->set($key, $row);
+    }
+
+    public function returned(string $room, string $person): bool
+    {
+        $group = self::departureGroup($room, $person);
+        $now = time();
+
+        foreach ($this->departures as $key => $row) {
+            if (($row['group'] ?? null) !== $group) {
+                continue;
+            }
+
+            /**
+             * del() answers true for one caller only, so two returns never take the same departure.
+             */
+            $taken = $this->departures->del($key);
+            $until = $row['until'] ?? 0;
+
+            /**
+             * One left behind by a worker that died before telling it is dropped, never taken for a return.
+             */
+            if ($taken && is_int($until) && $until + 60 >= $now) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function departed(string $room, string $person, int $fd): bool
+    {
+        return $this->departures->del(self::departureKey($room, $person, $fd));
+    }
+
     public function closeTagged(string $tag, int $code, string $reason): void
     {
         foreach ($this->tagged($tag) as $fd) {
@@ -523,5 +597,21 @@ final class TableAdapter implements Adapter
         }
 
         return $result;
+    }
+
+    /**
+     * The departures of one person in one room share this, so a return finds them.
+     */
+    private static function departureGroup(string $room, string $person): string
+    {
+        return sha1($room . "\0" . $person);
+    }
+
+    /**
+     * One closed connection's departure.
+     */
+    private static function departureKey(string $room, string $person, int $fd): string
+    {
+        return sha1($room . "\0" . $person . "\0" . $fd);
     }
 }

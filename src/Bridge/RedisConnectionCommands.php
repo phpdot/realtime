@@ -47,6 +47,16 @@ final readonly class RedisConnectionCommands implements RedisCommands
         $this->redis()->hDel($key, $field);
     }
 
+    public function hTake(string $key, string $field): bool
+    {
+        return $this->redis()->hDel($key, $field) === 1;
+    }
+
+    public function expire(string $key, int $ttlSeconds): void
+    {
+        $this->redis()->expire($key, $ttlSeconds);
+    }
+
     public function hGet(string $key, string $field): null|string
     {
         $found = $this->redis()->hGet($key, $field);

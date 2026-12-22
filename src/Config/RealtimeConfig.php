@@ -43,6 +43,10 @@ final readonly class RealtimeConfig
      * @param int $clusterReapLockSeconds Seconds one node holds the lock on reaping a dead node
      * @param string $encoding How frames travel between the page and the server: json (text frames) or msgpack (binary
      *                         frames, the same frame packed; needs the msgpack extension). The page must speak the same one.
+     * @param int $presenceLeaveSeconds Seconds a socket's `presence:left` waits after it closes: a person who comes back to
+     *                                  the room meanwhile (a reload) is told neither leaving nor joining. 0 tells at once
+     * @param string $presencePerson The presence key whose value says who the person is (`member`); a socket that shows
+     *                               none is told left at once
      */
     public function __construct(
         public string $prefix = 'rt',
@@ -56,6 +60,8 @@ final readonly class RealtimeConfig
         public int $clusterReapMs = 15_000,
         public int $clusterReapLockSeconds = 30,
         public string $encoding = 'json',
+        public int $presenceLeaveSeconds = 5,
+        public string $presencePerson = 'member',
     ) {
         if (!in_array($encoding, self::ENCODINGS, true)) {
             throw InvalidConfigurationException::forField('encoding', 'it must be one of ' . implode(', ', self::ENCODINGS) . ", \"{$encoding}\" given");
@@ -91,6 +97,14 @@ final readonly class RealtimeConfig
 
         if ($standingSeconds < 1) {
             throw InvalidConfigurationException::forField('standingSeconds', 'it must be at least 1');
+        }
+
+        if ($presenceLeaveSeconds < 0) {
+            throw InvalidConfigurationException::forField('presenceLeaveSeconds', 'it must not be negative');
+        }
+
+        if ($presencePerson === '') {
+            throw InvalidConfigurationException::forField('presencePerson', 'it names the presence key that says who the person is');
         }
     }
 }

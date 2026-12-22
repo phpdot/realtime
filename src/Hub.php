@@ -11,7 +11,8 @@ declare(strict_types=1);
  * handleOpen/handleMessage/handleClose. On open → creates a Socket, fires
  * onConnection handlers. On message → reads the frame in the line's encoding (Wire) and fires the
  * socket's on() handlers (channel routing is a Router concern, layered above).
- * On close → cleanup + presence:left.
+ * On close → cleanup + presence:left, told at once or, for a person the application names, after a wait in which
+ * their return to the room cancels it (a reload is not a departure).
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
@@ -49,16 +50,27 @@ final class Hub
     private array $lastSeen = [];
 
     /**
+     * Departures this worker recorded and will tell when their wait is over.
+     *
+     * @var list<array{room: string, person: string, fd: int, presence: array<mixed, mixed>|null, due: float}>
+     */
+    private array $departures = [];
+
+    /**
      * Track sockets and rooms and fan events out through the adapter.
      *
      * @param Adapter $adapter Room/presence backend (Table or Redis).
      * @param ConnectionSenderInterface $sender Pushes frames to a local connection by fd.
      * @param Wire $wire The line's encoding, to read what a page sends
+     * @param int $leaveSeconds How long a closed socket's `presence:left` waits for its person to come back; 0 tells at once
+     * @param string $personKey The presence key whose value says who the person is
      */
     public function __construct(
         private readonly Adapter $adapter,
         private readonly ConnectionSenderInterface $sender,
         private readonly Wire $wire = new Wire(),
+        private readonly int $leaveSeconds = 0,
+        private readonly string $personKey = 'member',
     ) {}
 
     /**
@@ -147,18 +159,91 @@ final class Hub
         }
 
         $presence = $this->adapter->presenceOf($fd);
+        $person = $this->person($presence);
+        $due = microtime(true) + $this->leaveSeconds;
 
         foreach ($this->adapter->seenIn($fd) as $room) {
-            $this->adapter->broadcast(
-                Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
-                [$room],
-                [$fd],
-            );
+            if ($person === null) {
+                $this->adapter->broadcast(
+                    Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
+                    [$room],
+                    [$fd],
+                );
+
+                continue;
+            }
+
+            /**
+             * A departure the store cannot keep (a full table) is told at once rather than lost.
+             */
+            if (!$this->adapter->depart($room, $person, $fd, $this->leaveSeconds)) {
+                $this->adapter->broadcast(
+                    Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
+                    [$room],
+                    [$fd],
+                );
+
+                continue;
+            }
+
+            $this->departures[] = ['room' => $room, 'person' => $person, 'fd' => $fd, 'presence' => $presence, 'due' => $due];
         }
 
         $this->adapter->delAll($fd);
 
         unset($this->lastSeen[$fd], $this->sockets[$fd]);
+    }
+
+    /**
+     * Tells the rooms of this worker's departures whose wait is over that their socket left, unless the person came
+     * back meanwhile. A timer calls it; the worker's exit calls it with no wait, so no departure is lost with it.
+     *
+     * @param float|null $now Current time (microtime); null is now, INF settles every departure. Injectable for tests.
+     *
+     * @return int How many were told
+     */
+    public function settleDepartures(null|float $now = null): int
+    {
+        $now ??= microtime(true);
+        $due = [];
+        $waiting = [];
+
+        /**
+         * The due ones are taken out before any call that may yield: a socket closing meanwhile adds its departure to
+         * the list as it is then, and a round that overlaps the next never tells one twice.
+         */
+        foreach ($this->departures as $departure) {
+            if ($departure['due'] > $now) {
+                $waiting[] = $departure;
+            } else {
+                $due[] = $departure;
+            }
+        }
+
+        $this->departures = $waiting;
+        $told = 0;
+
+        foreach ($due as $departure) {
+            if (!$this->adapter->departed($departure['room'], $departure['person'], $departure['fd'])) {
+                continue;
+            }
+
+            /**
+             * The person is still in the room on another socket (a second tab): they have not left it.
+             */
+            if ($this->stillHere($departure['room'], $departure['person'])) {
+                continue;
+            }
+
+            $this->adapter->broadcast(
+                Event::encode('presence:left', ['presence' => $departure['presence'], 'fd' => $departure['fd'], 'room' => $departure['room']]),
+                [$departure['room']],
+                [$departure['fd']],
+            );
+            $told++;
+        }
+
+        return $told;
     }
 
     /**
@@ -424,6 +509,16 @@ final class Hub
 
             $this->adapter->add($fd, [$room], true);
 
+            $person = $this->person($presence);
+
+            /**
+             * The person's socket that closed a moment ago is still waiting to be told gone: this is them coming back
+             * (a reload), so the room is told neither.
+             */
+            if ($person !== null && $this->adapter->returned($room, $person)) {
+                continue;
+            }
+
             $this->adapter->broadcast(
                 Event::encode('presence:joined', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
                 [$room],
@@ -513,6 +608,37 @@ final class Hub
     public function disconnectFd(int $fd, int $code, string $reason): void
     {
         $this->sender->disconnect($fd, $code, $reason);
+    }
+
+    /**
+     * Whether another socket of this person is seen in the room.
+     */
+    private function stillHere(string $room, string $person): bool
+    {
+        foreach ($this->adapter->members([$room]) as $member) {
+            if ($this->person($member['presence']) === $person) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Who a socket's presence says it is, as a hash, when departures wait and the application named the person; null
+     * tells its leaving at once. The value is hashed: what a page shows never names a store key.
+     *
+     * @param array<mixed, mixed>|null $presence
+     */
+    private function person(null|array $presence): string|null
+    {
+        if ($this->leaveSeconds === 0 || $presence === null) {
+            return null;
+        }
+
+        $value = $presence[$this->personKey] ?? null;
+
+        return is_string($value) || is_int($value) ? hash('sha256', $this->personKey . "\0" . $value) : null;
     }
 
     /**

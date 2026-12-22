@@ -169,4 +169,39 @@ interface Adapter
      * @return void
      */
     public function evict(string $room, null|string $tag): void;
+
+    /**
+     * Records that a connection seen in a room closed while its person may come back: a departure waiting to be
+     * told, found by the person on every node.
+     *
+     * @param string $room
+     * @param string $person A hash of the person's value, never the value itself
+     * @param int $fd
+     * @param int $seconds How long the departure waits before it is told
+     *
+     * @return bool Whether it was kept; one that was not is told at once
+     */
+    public function depart(string $room, string $person, int $fd, int $seconds): bool;
+
+    /**
+     * Takes one waiting departure of this person in this room, from any node: they came back, so neither their
+     * leaving nor their return is told.
+     *
+     * @param string $room
+     * @param string $person
+     *
+     * @return bool Whether one was waiting
+     */
+    public function returned(string $room, string $person): bool;
+
+    /**
+     * Takes this connection's departure when its wait is over.
+     *
+     * @param string $room
+     * @param string $person
+     * @param int $fd
+     *
+     * @return bool Whether it was still waiting (nobody came back): then the room is told it left
+     */
+    public function departed(string $room, string $person, int $fd): bool;
 }

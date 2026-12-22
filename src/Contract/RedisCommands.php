@@ -157,4 +157,24 @@ interface RedisCommands
      * @return ?string
      */
     public function get(string $key): null|string;
+
+    /**
+     * Delete a HASH field and say whether it was there: of two callers taking the same field, one gets true.
+     *
+     * @param string $key
+     * @param string $field
+     *
+     * @return bool
+     */
+    public function hTake(string $key, string $field): bool;
+
+    /**
+     * Give a key a time to live.
+     *
+     * @param string $key
+     * @param int $ttlSeconds
+     *
+     * @return void
+     */
+    public function expire(string $key, int $ttlSeconds): void;
 }

@@ -57,6 +57,8 @@ final class RealtimeDefinitions implements DefinitionsProviderInterface
                 Wired::from($c, Adapter::class),
                 Wired::from($c, ProcessSender::class),
                 Wired::from($c, Wire::class),
+                $realtime->presenceLeaveSeconds,
+                $realtime->presencePerson,
             )),
             ClusterMaintenance::class => singleton(static fn(ContainerInterface $c): ClusterMaintenance => new ClusterMaintenance(
                 Wired::from($c, Adapter::class),

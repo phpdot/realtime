@@ -17,6 +17,7 @@ declare(strict_types=1);
  * - {p}:node:{node}       string, TTL                          — a node's liveness heartbeat
  * - {p}:nodeconns:{node}  SET  {fd}                            — a node's conns, for reaping
  * - {p}:reaping:{node}    string, TTL (NX)                     — single-winner reap lock
+ * - {p}:leaving:{hash}    HASH {"{node}:{fd}" => due}, TTL     — departures waiting to be told, by room and person
  *
  * Fan-out is uncapped (Redis holds membership, so the single-node ~1000/room blob cap is
  * gone) and O(local): {@see deliver()} pushes from a per-worker in-memory index, never
@@ -215,6 +216,46 @@ final class RedisAdapter implements MultiNodeAdapter
     public function tagged(string $tag): array
     {
         return array_keys($this->localTags[$tag] ?? []);
+    }
+
+    public function depart(string $room, string $person, int $fd, int $seconds): bool
+    {
+        $redis = $this->redis();
+        $key = $this->departuresKey($room, $person);
+
+        $redis->hSet($key, $this->nodeId . ':' . $fd, (string) (time() + $seconds));
+
+        /**
+         * A node that dies before telling its departures leaves them behind; the key ends on its own.
+         */
+        $redis->expire($key, $seconds + 60);
+
+        return true;
+    }
+
+    public function returned(string $room, string $person): bool
+    {
+        $redis = $this->redis();
+        $key = $this->departuresKey($room, $person);
+
+        $stale = time() - 60;
+
+        foreach ($redis->hGetAll($key) as $field => $due) {
+            /**
+             * HDEL answers 1 to one caller only, so two returns on two nodes never take the same departure; one left
+             * behind by a node that died before telling it is dropped, never taken for a return.
+             */
+            if ($redis->hTake($key, $field) && (int) $due >= $stale) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function departed(string $room, string $person, int $fd): bool
+    {
+        return $this->redis()->hTake($this->departuresKey($room, $person), $this->nodeId . ':' . $fd);
     }
 
     public function evict(string $room, null|string $tag): void
@@ -686,6 +727,19 @@ final class RedisAdapter implements MultiNodeAdapter
     private function connKey(int $fd): string
     {
         return $this->prefix . ':conn:' . $this->nodeId . ':' . $fd;
+    }
+
+    /**
+     * The departures waiting to be told for one person in one room, by connection.
+     *
+     * @param string $room
+     * @param string $person
+     *
+     * @return string
+     */
+    private function departuresKey(string $room, string $person): string
+    {
+        return $this->prefix . ':leaving:' . sha1($room . "\0" . $person);
     }
 
     /**
