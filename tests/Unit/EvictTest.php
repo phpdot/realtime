@@ -129,6 +129,51 @@ final class EvictTest extends TestCase
     }
 
     #[Test]
+    #[DataProvider('adapters')]
+    public function onePersonLeavesEveryRoomOfAListAndNobodyElseDoes(string $adapter): void
+    {
+        $this->start($adapter);
+        $mine = $this->open(1);
+        $mine->tag('user', 'u1');
+        $mine->subscribe('folders:f1', 'folders:f2', 'folders:f9');
+        $theirs = $this->open(2);
+        $theirs->tag('user', 'u2');
+        $theirs->subscribe('folders:f1', 'folders:f2');
+        $this->relay();
+
+        $this->hub->evict(['folders:f1', 'folders:f2', 'folders:f3'], 'user', 'u1');
+        $this->relay();
+
+        self::assertSame(['folders:f9'], $this->hub->adapter()->roomsOf(1));
+        self::assertSame(['folders:f1', 'folders:f2'], $this->hub->adapter()->roomsOf(2));
+
+        $this->hub->evict(['folders:f1', 'folders:f2']);
+        $this->relay();
+
+        self::assertSame([], $this->hub->adapter()->roomsOf(2), 'with no tag, everyone leaves each of them');
+        self::assertSame(['folders:f9'], $this->hub->adapter()->roomsOf(1));
+        self::assertSame([], $this->sender->disconnected);
+    }
+
+    #[Test]
+    public function aListOfRoomsTravelsAsOneMessageAndAnEmptyOneNotAtAll(): void
+    {
+        $this->start('redis');
+        $this->open(1)->subscribe('folders:f1');
+        $this->redis->published = [];
+
+        $this->hub->evict(array_map(static fn(int $n): string => "folders:f{$n}", range(1, 2000)));
+
+        self::assertCount(1, $this->redis->published);
+
+        $this->relay();
+        self::assertSame([], $this->hub->adapter()->roomsOf(1));
+
+        $this->hub->evict([]);
+        self::assertSame([], $this->redis->published);
+    }
+
+    #[Test]
     public function everyNodeEvictsItsOwnSockets(): void
     {
         $this->start('redis');

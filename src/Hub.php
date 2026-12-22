@@ -394,7 +394,10 @@ final class Hub
      * the room's subject is gone, or only the sockets carrying a tag when one person lost
      * access. The rest of the room is told `presence:left` for each that was seen there.
      *
-     * @param string $room
+     * A list of rooms is left in one message, however many they are: a thing taken back takes
+     * the rooms of all it holds with it. An empty list takes nobody out.
+     *
+     * @param string|list<string> $rooms
      * @param string|null $tagKind
      * @param string|null $tagValue
      *
@@ -402,11 +405,15 @@ final class Hub
      *
      * @return void
      */
-    public function evict(string $room, null|string $tagKind = null, #[SensitiveParameter] null|string $tagValue = null): void
+    public function evict(string|array $rooms, null|string $tagKind = null, #[SensitiveParameter] null|string $tagValue = null): void
     {
         $everyone = $tagKind === null && $tagValue === null;
+        $tag = $everyone ? null : Tag::of($tagKind ?? '', $tagValue ?? '');
+        $rooms = array_values(array_unique((array) $rooms));
 
-        $this->adapter->evict($room, $everyone ? null : Tag::of($tagKind ?? '', $tagValue ?? ''));
+        if ($rooms !== []) {
+            $this->adapter->evict($rooms, $tag);
+        }
     }
 
     /**

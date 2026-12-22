@@ -159,16 +159,17 @@ interface Adapter
     public function closeTagged(string $tag, int $code, string $reason): void;
 
     /**
-     * Takes connections out of a room, on every node, leaving them open: all of them, or only
-     * those that carry a tag. When only some leave, the room is told `presence:left` for each
-     * that was seen there; when all leave, nobody is left to tell.
+     * Takes connections out of each of these rooms, on every node, leaving them open: all of
+     * them, or only those that carry a tag. When only some leave, the room is told
+     * `presence:left` for each that was seen there; when all leave, nobody is left to tell.
+     * However many rooms, it travels between nodes as one message.
      *
-     * @param string $room
+     * @param list<string> $rooms
      * @param string|null $tag A hash from {@see \PHPdot\Realtime\Tag::of()}, or null for everyone
      *
      * @return void
      */
-    public function evict(string $room, null|string $tag): void;
+    public function evict(array $rooms, null|string $tag): void;
 
     /**
      * Records that a connection seen in a room closed while its person may come back: a departure waiting to be

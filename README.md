@@ -206,6 +206,7 @@ lose them; `RedisAdapter` keeps them in each worker's memory and relays the clos
 ```php
 $hub->evict(Room::of('posts', $postId));                       // the post is gone: everyone leaves
 $hub->evict(Room::of('notes', $noteId), 'user', $userId);      // one person lost access
+$hub->evict($roomsOfAllItHeld, 'user', $userId);               // many rooms at once, one message
 ```
 
 The sockets stay open; they are only out of the room, on every node, at once. When only tagged

@@ -336,32 +336,10 @@ final class TableAdapter implements Adapter
         return $fds;
     }
 
-    public function evict(string $room, null|string $tag): void
+    public function evict(array $rooms, null|string $tag): void
     {
-        $row = $this->fetch($this->rooms, $room);
-
-        if ($row === null) {
-            return;
-        }
-
-        $fds = $this->decodeIntList($this->str($row, 'fds'));
-
-        if ($tag !== null) {
-            $fds = array_values(array_intersect($fds, $this->tagged($tag)));
-        }
-
-        $left = [];
-
-        foreach ($fds as $fd) {
-            if ($tag !== null && in_array($room, $this->seenIn($fd), true)) {
-                $left[$fd] = $this->presenceOf($fd);
-            }
-
-            $this->del($fd, [$room]);
-        }
-
-        foreach ($left as $fd => $presence) {
-            $this->broadcast(Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]), [$room], []);
+        foreach ($rooms as $room) {
+            $this->evictOne($room, $tag);
         }
     }
 
@@ -428,6 +406,35 @@ final class TableAdapter implements Adapter
     {
         foreach ($this->tagged($tag) as $fd) {
             $this->sender->disconnect($fd, $code, $reason);
+        }
+    }
+
+    private function evictOne(string $room, null|string $tag): void
+    {
+        $row = $this->fetch($this->rooms, $room);
+
+        if ($row === null) {
+            return;
+        }
+
+        $fds = $this->decodeIntList($this->str($row, 'fds'));
+
+        if ($tag !== null) {
+            $fds = array_values(array_intersect($fds, $this->tagged($tag)));
+        }
+
+        $left = [];
+
+        foreach ($fds as $fd) {
+            if ($tag !== null && in_array($room, $this->seenIn($fd), true)) {
+                $left[$fd] = $this->presenceOf($fd);
+            }
+
+            $this->del($fd, [$room]);
+        }
+
+        foreach ($left as $fd => $presence) {
+            $this->broadcast(Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]), [$room], []);
         }
     }
 

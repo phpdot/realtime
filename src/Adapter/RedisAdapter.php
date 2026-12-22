@@ -258,12 +258,12 @@ final class RedisAdapter implements MultiNodeAdapter
         return $this->redis()->hTake($this->departuresKey($room, $person), $this->nodeId . ':' . $fd);
     }
 
-    public function evict(string $room, null|string $tag): void
+    public function evict(array $rooms, null|string $tag): void
     {
         $this->redis()->publish($this->broadcastChannel(), json_encode([
             'node' => $this->nodeId,
             'kind' => self::KIND_EVICT,
-            'room' => $room,
+            'rooms' => $rooms,
             'tag' => $tag,
         ], JSON_THROW_ON_ERROR));
     }
@@ -326,11 +326,12 @@ final class RedisAdapter implements MultiNodeAdapter
         }
 
         if (($decoded['kind'] ?? null) === self::KIND_EVICT) {
-            $room = $decoded['room'] ?? null;
             $tag = $decoded['tag'] ?? null;
 
-            if (is_string($room) && ($tag === null || is_string($tag))) {
-                $this->evictLocal($room, $tag);
+            if ($tag === null || is_string($tag)) {
+                foreach ($this->stringListFrom($decoded['rooms'] ?? []) as $room) {
+                    $this->evictLocal($room, $tag);
+                }
             }
 
             return;
