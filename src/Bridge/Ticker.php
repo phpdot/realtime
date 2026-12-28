@@ -45,34 +45,46 @@ final class Ticker
     public function every(int $intervalMs, Closure $beat): void
     {
         $tickId = Timer::tick($intervalMs, function () use ($beat): void {
-            $cid = Coroutine::create(function () use ($beat): void {
-                try {
-                    $beat();
-                } catch (Throwable) {
-                } finally {
-                    $this->finished(Coroutine::getCid());
-                }
-            });
-
-            if ($cid === false || !Coroutine::exists($cid)) {
-                return;
-            }
-
-            $watchdog = Timer::after($this->beatLimitMs, function () use ($cid): void {
-                unset($this->beats[$cid]);
-
-                if (Coroutine::exists($cid)) {
-                    Coroutine::cancel($cid);
-                }
-            });
-
-            if ($watchdog !== false) {
-                $this->beats[$cid] = $watchdog;
-            }
+            $this->once($beat);
         });
 
         if ($tickId !== false) {
             $this->tickIds[$tickId] = true;
+        }
+    }
+
+    /**
+     * Runs one beat now, bounded and cancelled as those of an interval are.
+     *
+     * @param Closure(): mixed $beat The work of the beat; what it throws ends it only
+     *
+     * @return void
+     */
+    public function once(Closure $beat): void
+    {
+        $cid = Coroutine::create(function () use ($beat): void {
+            try {
+                $beat();
+            } catch (Throwable) {
+            } finally {
+                $this->finished(Coroutine::getCid());
+            }
+        });
+
+        if ($cid === false || !Coroutine::exists($cid)) {
+            return;
+        }
+
+        $watchdog = Timer::after($this->beatLimitMs, function () use ($cid): void {
+            unset($this->beats[$cid]);
+
+            if (Coroutine::exists($cid)) {
+                Coroutine::cancel($cid);
+            }
+        });
+
+        if ($watchdog !== false) {
+            $this->beats[$cid] = $watchdog;
         }
     }
 

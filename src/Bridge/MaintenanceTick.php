@@ -72,7 +72,14 @@ final class MaintenanceTick
             return;
         }
 
-        $this->ticker->every($this->maintenance->heartbeatIntervalMs(), fn() => $this->beat('heartbeat', $this->maintenance->heartbeat(...)));
+        $heartbeat = fn() => $this->beat('heartbeat', $this->maintenance->heartbeat(...));
+
+        /**
+         * At once too: only a registered node is ever cleared, so one that ended before its first interval was over
+         * would leave its sockets in their rooms for ever.
+         */
+        $this->ticker->once($heartbeat);
+        $this->ticker->every($this->maintenance->heartbeatIntervalMs(), $heartbeat);
         $this->ticker->every($this->maintenance->reapIntervalMs(), fn() => $this->beat('reap', $this->maintenance->reap(...)));
     }
 

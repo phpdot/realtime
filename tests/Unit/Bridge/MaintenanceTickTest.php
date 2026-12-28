@@ -56,6 +56,31 @@ final class MaintenanceTickTest extends TestCase
         self::assertSame(0, $left);
     }
 
+    /**
+     * Only a registered node is ever cleared, so one that ends before its first interval is over must be registered too,
+     * or whoever was on it is shown as there for ever.
+     */
+    #[Test]
+    public function aNodeThatLivesForAMomentIsClearedByTheNextOne(): void
+    {
+        $redis = new FakeRedis();
+        $brief = new RedisAdapter(static fn(): FakeRedis => $redis, new FakeSender(), 'brief');
+        $next = new RedisAdapter(static fn(): FakeRedis => $redis, new FakeSender(), 'next');
+        $tick = new MaintenanceTick(new ClusterMaintenance($brief));
+
+        run(static function () use ($tick, $brief): void {
+            $tick(self::workerStarted(0));
+            $brief->add(1, ['lobby'], true);
+            Coroutine::sleep(0.01);
+            $tick->halt();
+        });
+        self::assertSame(1, $next->count(['lobby']));
+
+        $redis->del('rt:node:brief');
+        self::assertSame(1, $next->reap());
+        self::assertSame(0, $next->count(['lobby']));
+    }
+
     #[Test]
     public function onlyTheFirstWorkerKeepsTheCluster(): void
     {

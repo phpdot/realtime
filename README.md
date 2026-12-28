@@ -259,7 +259,8 @@ With nothing bound the check never runs. A round that throws closes nobody and i
 For several instances behind a load balancer, bind `RedisAdapter` instead: every node shares membership
 through Redis and relays broadcasts over pub/sub. `RedisSubscriber` runs the blocking SUBSCRIBE loop on a
 dedicated connection, and `Maintenance\ClusterMaintenance` heartbeats each node and reaps the membership
-of dead peers so leaked rooms and presence are reclaimed automatically.
+of dead peers so leaked rooms and presence are reclaimed automatically. A node registers as it starts, so one
+that ends a moment later is reclaimed like any other.
 
 ## Architecture
 
