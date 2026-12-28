@@ -93,6 +93,7 @@ final class RealtimeDefinitions implements DefinitionsProviderInterface
             sender: Wired::from($c, ProcessSender::class),
             nodeId: Heartbeat::identity(Wired::from($c, ServerConfig::class), Wired::from($c, HttpServerConfig::class)) . ':' . Wired::from($c, BootId::class),
             prefix: $realtime->prefix,
+            personKey: $realtime->presencePerson,
         ));
         $definitions[Adapter::class] = singleton(static fn(ContainerInterface $c): Adapter => Wired::from($c, RedisAdapter::class));
         $definitions[RedisSubscriber::class] = singleton(static function (ContainerInterface $c) use ($connection): RedisSubscriber {

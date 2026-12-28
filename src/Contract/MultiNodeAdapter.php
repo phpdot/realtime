@@ -41,6 +41,9 @@ interface MultiNodeAdapter extends Adapter
      * cluster-wide by a per-dead-node lock; never reaps self. Returns the number of
      * connections reaped.
      *
+     * Their rooms are told `presence:left` for each person who is not there on another connection, and so
+     * is every departure ({@see Adapter::depart()}) whose worker or node died before telling it.
+     *
      * @param int $lockTtlSeconds TTL of the per-dead-node reap lock.
      * @param (Closure(): void)|null $yield Called between batches to pace Redis under a large dead node.
      *

@@ -16,6 +16,7 @@ use PHPdot\Realtime\Adapter\RedisAdapter;
 use PHPdot\Realtime\Adapter\TableAdapter;
 use PHPdot\Realtime\Hub;
 use PHPdot\Realtime\Socket;
+use PHPdot\Realtime\Tests\Support\BetweenReads;
 use PHPdot\Realtime\Tests\Support\FakeRedis;
 use PHPdot\Realtime\Tests\Support\FakeSender;
 use PHPdot\Realtime\Wire;
@@ -139,6 +140,90 @@ final class PresenceDepartureTest extends TestCase
 
         $this->visit($a, 4, 'm1');
         self::assertSame([], $this->heardBy(3), 'and came back unheard');
+    }
+
+    /**
+     * The room is told while the one coming in is still reading who is there: the leaving reaches them first, and the
+     * list after it must not name the one who left.
+     */
+    #[Test]
+    #[DataProvider('adapters')]
+    public function oneWhoIsToldGoneWhileTheListIsReadIsNotInIt(string $adapter): void
+    {
+        [$a, $b] = $this->start($adapter);
+        $this->visit($a, 1, 'm1');
+        $a->handleClose(1);
+
+        $between = new BetweenReads($b->adapter(), static fn(): int => $a->settleDepartures(INF));
+        $newcomer = new Hub($between, $this->sender, new Wire(), 5, 'member');
+        $this->hubs[] = $newcomer;
+        $this->visit($newcomer, 3, 'm2');
+
+        self::assertTrue($between->isDone);
+        self::assertSame([], $this->hereFor(3));
+    }
+
+    #[Test]
+    #[DataProvider('adapters')]
+    public function oneWhoComesBackWhileTheListIsReadIsInIt(string $adapter): void
+    {
+        [$a, $b] = $this->start($adapter);
+        $this->visit($a, 1, 'm1');
+        $a->handleClose(1);
+
+        $between = new BetweenReads($b->adapter(), fn(): Socket => $this->visit($a, 2, 'm1', ['page' => 'new']));
+        $newcomer = new Hub($between, $this->sender, new Wire(), 5, 'member');
+        $this->hubs[] = $newcomer;
+        $this->visit($newcomer, 3, 'm2');
+
+        self::assertTrue($between->isDone);
+        self::assertSame([['member' => 'm1', 'page' => 'new']], $this->hereFor(3));
+    }
+
+    /**
+     * A node that dies while departures wait tells them to nobody, and whoever came in meanwhile was told they are here.
+     */
+    #[Test]
+    public function whatADeadNodeLeftWaitingIsToldByAnother(): void
+    {
+        [, $b] = $this->start('redis');
+        $this->visit($b, 3, 'm2');
+        $this->visit($b, 4, 'm4');
+        $dead = $this->node('dead');
+
+        foreach (['m1', 'm4'] as $number => $member) {
+            $dead->depart(self::ROOM, hash('sha256', "member\0{$member}"), $number, ['member' => $member], -4);
+        }
+
+        $dead->depart(self::ROOM, hash('sha256', "member\0m5"), 5, ['member' => 'm5'], 5);
+        $this->node('live')->reap();
+        self::assertSame(['m1'], $this->leftBy(3), 'one is here on another page, one is still waited for');
+
+        $this->node('live')->reap();
+        self::assertSame(['m1'], $this->leftBy(3), 'told once');
+        self::assertCount(1, $this->redis->hashes['rt:leaving:' . self::ROOM] ?? [], 'and nothing of it is kept');
+    }
+
+    /**
+     * Everyone of a node that is killed comes back to another long before it counts as dead: they never left.
+     */
+    #[Test]
+    public function whoeverIsBackOnAnotherNodeIsNotToldGoneWithTheirDeadOne(): void
+    {
+        [, $b] = $this->start('redis');
+        $this->visit($b, 3, 'm2');
+        $this->visit($b, 4, 'm1');
+        $dead = $this->node('dead');
+        $dead->heartbeatNode(30);
+
+        foreach (['m1', 'm5', 'm5'] as $fd => $member) {
+            $dead->add($fd, [self::ROOM], true);
+            $dead->show($fd, ['member' => $member]);
+        }
+
+        unset($this->redis->strings['rt:node:dead']);
+        self::assertSame(3, $this->node('live')->reap());
+        self::assertSame(['m5'], $this->leftBy(3), 'once for two pages');
     }
 
     /**
@@ -361,6 +446,32 @@ final class PresenceDepartureTest extends TestCase
         }
 
         self::fail('nobody told it who is here');
+    }
+
+    private function node(string $id): RedisAdapter
+    {
+        return new RedisAdapter(fn(): FakeRedis => $this->redis, $this->sender, $id, personKey: 'member');
+    }
+
+    /**
+     * Who the observer was told is gone.
+     *
+     * @return list<mixed>
+     */
+    private function leftBy(int $fd): array
+    {
+        $this->relay();
+        $left = [];
+
+        foreach ($this->sender->eventsTo($fd) as $event) {
+            $presence = is_array($event['data']) ? ($event['data']['presence'] ?? null) : null;
+
+            if ($event['event'] === 'presence:left' && is_array($presence)) {
+                $left[] = $presence['member'] ?? null;
+            }
+        }
+
+        return $left;
     }
 
     private function relay(): void

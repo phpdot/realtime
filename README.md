@@ -181,7 +181,14 @@ table's `del()`, Redis's `HDEL`): exactly one taker wins, so a departure is canc
 worker that recorded it checks once a second (`Bridge\PresenceDepartures`) and, when the wait is
 over, takes it the same way: still there means nobody came back, and the room hears `left`. A
 worker that exits tells its waiting departures at once; one that dies leaves an entry that
-expires and is never taken for a return.
+is never taken for a return.
+
+`RedisAdapter` keeps every waiting departure in `{prefix}:untold` too, where the reaper
+(`Maintenance\ClusterMaintenance`) finds those nobody told in their time, because their worker or
+node died, and tells them. It tells the rooms of a dead node's connections in the same way: each
+person once, and nobody who is in the room on another connection, since they came back long before
+the node counted as dead. `TableAdapter` has no reaper: a departure whose worker died is told to
+nobody.
 
 A page with a person keys what it shows by the person (the `presencePerson` value), not by `fd`:
 after a reload the room is told nothing, and the person's later `updated` and `left` name the new

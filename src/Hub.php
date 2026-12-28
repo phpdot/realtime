@@ -627,13 +627,15 @@ final class Hub
      * kept of it, and one alone is left out.
      *
      * Whom it waits for is asked before and after: one who comes back is seen there before they are waited for no more,
-     * one who closes is waited for before they are seen no more, and between the two questions either may happen.
+     * one who closes is waited for before they are seen no more, and between the two questions either may happen. One
+     * waited for only before has come back or was told gone, and who is seen there now says which: the asker heard of
+     * that leaving already, and would never hear of it again.
      *
      * @return list<array<mixed, mixed>|null>
      */
     private function here(string $room, int $fd, string|null $asking): array
     {
-        $waited = $this->leaveSeconds === 0 ? [] : $this->adapter->waitedFor($room);
+        $before = $this->leaveSeconds === 0 ? [] : $this->adapter->waitedFor($room);
         $here = [];
         $own = ['fd' => $fd, 'presence' => $this->adapter->presenceOf($fd)];
 
@@ -647,15 +649,21 @@ final class Hub
             $here[] = $member['presence'];
         }
 
-        if ($this->leaveSeconds > 0) {
-            $waited += $this->adapter->waitedFor($room);
+        $waited = $this->leaveSeconds === 0 ? [] : $this->adapter->waitedFor($room);
+        $settled = array_diff_key($before, $waited);
+
+        foreach ([$asking, ...array_map($this->person(...), $here)] as $person) {
+            unset($waited[$person ?? ''], $settled[$person ?? '']);
         }
 
-        foreach ($here as $presence) {
-            unset($waited[$this->person($presence) ?? '']);
-        }
+        foreach ($settled === [] ? [] : $this->adapter->members([$room]) as $member) {
+            $person = $this->person($member['presence']) ?? '';
 
-        unset($waited[$asking ?? '']);
+            if (array_key_exists($person, $settled)) {
+                unset($settled[$person]);
+                $here[] = $member['presence'];
+            }
+        }
 
         return [...$here, ...array_values($waited)];
     }

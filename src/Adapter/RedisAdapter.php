@@ -102,12 +102,15 @@ final class RedisAdapter implements MultiNodeAdapter
      *                       plus the master pid or boot time. A ':' is tolerated — the key
      *                       parser splits on the LAST one.
      * @param string $prefix Key prefix namespacing this cluster's Redis keys.
+     * @param string $personKey The presence key that says who the person is, so one who is in the room on another
+     *                          connection is not told gone with a dead node's; '' tells every connection's leaving
      */
     public function __construct(
         private readonly Closure $connect,
         private readonly ConnectionSenderInterface $sender,
         private readonly string $nodeId,
         private readonly string $prefix = 'rt',
+        private readonly string $personKey = '',
     ) {}
 
     public function add(int $fd, array $rooms, bool $seen = false): void
@@ -222,12 +225,15 @@ final class RedisAdapter implements MultiNodeAdapter
     {
         $redis = $this->redis();
         $key = $this->departuresKey($room);
-
-        $redis->hSet($key, $this->departureField($person, $fd), json_encode(['due' => time() + $seconds, 'presence' => $presence], JSON_THROW_ON_ERROR));
+        $field = $this->departureField($person, $fd);
+        $due = time() + $seconds;
 
         /**
-         * A node that dies before telling its departures leaves them behind; the key ends on its own.
+         * Written down for the reaper first: a node that dies before telling its departures leaves them behind, and
+         * another tells them.
          */
+        $redis->hSet($this->untoldKey(), $this->untoldField($room, $field), json_encode(['due' => $due, 'presence' => $presence, 'room' => $room, 'field' => $field], JSON_THROW_ON_ERROR));
+        $redis->hSet($key, $field, json_encode(['due' => $due, 'presence' => $presence], JSON_THROW_ON_ERROR));
         $redis->expire($key, $seconds + 60);
 
         return true;
@@ -263,7 +269,13 @@ final class RedisAdapter implements MultiNodeAdapter
              * HDEL answers 1 to one caller only, so two returns on two nodes never take the same departure; one left
              * behind by a node that died before telling it is dropped, never taken for a return.
              */
-            if ($redis->hTake($key, $field) && self::departure($kept)['due'] >= $stale) {
+            if (!$redis->hTake($key, $field)) {
+                continue;
+            }
+
+            $redis->hDel($this->untoldKey(), $this->untoldField($room, $field));
+
+            if (self::departure($kept)['due'] >= $stale) {
                 return true;
             }
         }
@@ -273,7 +285,12 @@ final class RedisAdapter implements MultiNodeAdapter
 
     public function departed(string $room, string $person, int $fd): bool
     {
-        return $this->redis()->hTake($this->departuresKey($room), $this->departureField($person, $fd));
+        $redis = $this->redis();
+        $field = $this->departureField($person, $fd);
+        $wasWaiting = $redis->hTake($this->departuresKey($room), $field);
+        $redis->hDel($this->untoldKey(), $this->untoldField($room, $field));
+
+        return $wasWaiting;
     }
 
     public function evict(array $rooms, null|string $tag): void
@@ -549,6 +566,7 @@ final class RedisAdapter implements MultiNodeAdapter
     {
         $redis = $this->redis();
         $reaped = 0;
+        $this->tellUntold($redis);
 
         foreach ($redis->sMembers($this->nodesKey()) as $nodeId) {
             if ($nodeId === $this->nodeId || !$this->nodeIsDead($redis, $nodeId)) {
@@ -599,28 +617,36 @@ final class RedisAdapter implements MultiNodeAdapter
         $connsKey = $this->nodeConnsKey($nodeId);
         $count = 0;
 
-        foreach ($redis->sMembers($connsKey) as $fd) {
-            $member = $nodeId . ':' . $fd;
-            $connKey = $this->prefix . ':conn:' . $member;
-            $conn = $redis->hGetAll($connKey);
+        foreach (array_chunk($redis->sMembers($connsKey), self::REAP_BATCH) as $fds) {
+            $connKeys = [];
+            $gone = [];
 
-            foreach ($this->decodeStringList($conn['rooms'] ?? '') as $room) {
-                $redis->hDel($this->roomKey($room), $member);
+            foreach ($fds as $fd) {
+                $member = $nodeId . ':' . $fd;
+                $connKeys[] = $connKey = $this->prefix . ':conn:' . $member;
+                $conn = $redis->hGetAll($connKey);
+
+                foreach ($this->decodeStringList($conn['rooms'] ?? '') as $room) {
+                    $redis->hDel($this->roomKey($room), $member);
+                }
+
+                foreach ($this->decodeStringList($conn['seen'] ?? '') as $room) {
+                    $gone[$room][] = ['fd' => (int) $fd, 'presence' => $this->decodePresence($conn['presence'] ?? null)];
+                }
+
+                $count++;
             }
 
-            $presence = $this->decodePresence($conn['presence'] ?? null);
+            /**
+             * Told before the connections are forgotten: a reap that is cut short here is done again whole.
+             */
+            $this->tellGone($gone);
 
-            foreach ($this->decodeStringList($conn['seen'] ?? '') as $room) {
-                $this->broadcast(
-                    Event::encode('presence:left', ['presence' => $presence, 'fd' => (int) $fd, 'room' => $room]),
-                    [$room],
-                    [],
-                );
+            foreach ($connKeys as $connKey) {
+                $redis->del($connKey);
             }
 
-            $redis->del($connKey);
-
-            if (++$count % self::REAP_BATCH === 0 && $yield !== null) {
+            if (count($fds) === self::REAP_BATCH && $yield !== null) {
                 $yield();
             }
         }
@@ -629,6 +655,75 @@ final class RedisAdapter implements MultiNodeAdapter
         $redis->sRem($this->nodesKey(), $nodeId);
 
         return $count;
+    }
+
+    /**
+     * Tells the departures nobody told in their time, whose worker or node died with them. Whoever came into the room
+     * while they waited was told those people are here.
+     *
+     * @param RedisCommands $redis Coroutine-safe command connection
+     */
+    private function tellUntold(RedisCommands $redis): void
+    {
+        $since = time() - self::TOLD_WITHIN;
+        $gone = [];
+
+        foreach ($redis->hGetAll($this->untoldKey()) as $untold => $kept) {
+            $departure = self::departure($kept);
+            $kept = json_decode($kept, true);
+            $room = is_array($kept) ? ($kept['room'] ?? null) : null;
+            $field = is_array($kept) ? ($kept['field'] ?? null) : null;
+
+            if ($departure['due'] >= $since || !$redis->hTake($this->untoldKey(), $untold) || !is_string($room) || !is_string($field)) {
+                continue;
+            }
+
+            $redis->hDel($this->departuresKey($room), $field);
+            $gone[$room][] = ['fd' => $this->fdOf($field), 'presence' => $departure['presence']];
+        }
+
+        $this->tellGone($gone);
+    }
+
+    /**
+     * Tells each room who left it: a person once, and not one who is there on another connection, since everyone of a
+     * dead node comes back on another long before it counts as dead.
+     *
+     * @param array<int|string, list<array{fd: int, presence: array<mixed, mixed>|null}>> $gone By room, whose name PHP keeps as a number when it is one
+     */
+    private function tellGone(array $gone): void
+    {
+        foreach ($gone as $room => $connections) {
+            $room = (string) $room;
+            $known = [];
+
+            foreach ($this->personKey === '' ? [] : $this->members([$room]) as $member) {
+                $known[$this->personOf($member['presence']) ?? ''] = true;
+            }
+
+            foreach ($connections as ['fd' => $fd, 'presence' => $presence]) {
+                $person = $this->personOf($presence);
+
+                if ($person !== null && isset($known[$person])) {
+                    continue;
+                }
+
+                $known[$person ?? ''] = true;
+                $this->broadcast(Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]), [$room], []);
+            }
+        }
+    }
+
+    /**
+     * Who a presence says it is, null when it names nobody.
+     *
+     * @param array<mixed, mixed>|null $presence
+     */
+    private function personOf(null|array $presence): string|null
+    {
+        $value = $presence[$this->personKey] ?? null;
+
+        return $this->personKey !== '' && (is_string($value) || is_int($value)) ? 'person:' . $value : null;
     }
 
     /**
@@ -754,6 +849,19 @@ final class RedisAdapter implements MultiNodeAdapter
     private function departuresKey(string $room): string
     {
         return $this->prefix . ':leaving:' . $room;
+    }
+
+    /**
+     * Every departure of every room that was not told yet, for the reaper to find without knowing the rooms.
+     */
+    private function untoldKey(): string
+    {
+        return $this->prefix . ':untold';
+    }
+
+    private function untoldField(string $room, string $field): string
+    {
+        return sha1($room) . ':' . $field;
     }
 
     private function departureField(string $person, int $fd): string
