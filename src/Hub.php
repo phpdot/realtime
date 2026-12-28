@@ -176,7 +176,7 @@ final class Hub
             /**
              * A departure the store cannot keep (a full table) is told at once rather than lost.
              */
-            if (!$this->adapter->depart($room, $person, $fd, $this->leaveSeconds)) {
+            if (!$this->adapter->depart($room, $person, $fd, $presence, $this->leaveSeconds)) {
                 $this->adapter->broadcast(
                     Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
                     [$room],
@@ -499,7 +499,8 @@ final class Hub
     }
 
     /**
-     * Join rooms where the socket is seen: it is told who is here, and the room is told it joined.
+     * Join rooms where the socket is seen: it is told who is here, and the room is told it joined. Whoever closed a
+     * moment ago and is still waited for is here: nobody will be told of their return.
      *
      * @param int $fd
      * @param list<string> $rooms
@@ -511,12 +512,13 @@ final class Hub
         $presence = $this->adapter->presenceOf($fd);
 
         foreach ($rooms as $room) {
-            $roster = array_map(static fn(array $member): null|array => $member['presence'], $this->adapter->members([$room]));
-            $this->adapter->send($fd, Event::encode('presence:here', ['members' => $roster, 'room' => $room]));
-
-            $this->adapter->add($fd, [$room], true);
-
             $person = $this->person($presence);
+
+            /**
+             * In the room before it is told who is here, so that nobody leaves it between the two unheard.
+             */
+            $this->adapter->add($fd, [$room], true);
+            $this->adapter->send($fd, Event::encode('presence:here', ['members' => $this->here($room, $fd, $person), 'room' => $room]));
 
             /**
              * The person's socket that closed a moment ago is still waiting to be told gone: this is them coming back
@@ -615,6 +617,47 @@ final class Hub
     public function disconnectFd(int $fd, int $code, string $reason): void
     {
         $this->sender->disconnect($fd, $code, $reason);
+    }
+
+    /**
+     * What everyone in the room shows, for one who has just joined it: those seen there, and those it still waits for,
+     * each of them once and never the one who asks.
+     *
+     * The numbers of two nodes' sockets may be equal, so the asker's own entry is told by its number and by what is
+     * kept of it, and one alone is left out.
+     *
+     * Whom it waits for is asked before and after: one who comes back is seen there before they are waited for no more,
+     * one who closes is waited for before they are seen no more, and between the two questions either may happen.
+     *
+     * @return list<array<mixed, mixed>|null>
+     */
+    private function here(string $room, int $fd, string|null $asking): array
+    {
+        $waited = $this->leaveSeconds === 0 ? [] : $this->adapter->waitedFor($room);
+        $here = [];
+        $own = ['fd' => $fd, 'presence' => $this->adapter->presenceOf($fd)];
+
+        foreach ($this->adapter->members([$room]) as $member) {
+            if ($member === $own) {
+                $own = null;
+
+                continue;
+            }
+
+            $here[] = $member['presence'];
+        }
+
+        if ($this->leaveSeconds > 0) {
+            $waited += $this->adapter->waitedFor($room);
+        }
+
+        foreach ($here as $presence) {
+            unset($waited[$this->person($presence) ?? '']);
+        }
+
+        unset($waited[$asking ?? '']);
+
+        return [...$here, ...array_values($waited)];
     }
 
     /**

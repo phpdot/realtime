@@ -83,6 +83,96 @@ final class PresenceDepartureTest extends TestCase
         self::assertSame(0, $a->settleDepartures(INF), 'told once');
     }
 
+    /**
+     * Two pages reloading at once: each comes in while the other is on its way back, and is told of nobody's return, so
+     * the list it is given must already name them.
+     */
+    #[Test]
+    #[DataProvider('adapters')]
+    public function whoeverIsStillWaitedForIsHere(string $adapter): void
+    {
+        [$a, $b] = $this->start($adapter);
+        $this->visit($a, 1, 'm1', ['away' => true]);
+        $this->visit($b, 2, 'm2');
+
+        $a->handleClose(1);
+        $b->handleClose(2);
+        $this->visit($b, 3, 'm2');
+        self::assertSame([['member' => 'm1', 'away' => true]], $this->hereFor(3), 'as they were shown');
+
+        $this->visit($a, 4, 'm1');
+        self::assertSame([['member' => 'm2']], $this->hereFor(4), 'and themselves nobody is told of');
+        $a->settleDepartures(INF);
+        $b->settleDepartures(INF);
+        self::assertSame([], $this->heardBy(3), 'the first is back, and was never gone');
+    }
+
+    #[Test]
+    #[DataProvider('adapters')]
+    public function whoeverIsNotWaitedForAnyMoreIsNotHere(string $adapter): void
+    {
+        [$a, $b] = $this->start($adapter);
+        $this->visit($a, 1, 'm1');
+        $this->visit($a, 2, 'm3');
+        $a->handleClose(1);
+        $a->handleClose(2);
+        $a->settleDepartures(INF);
+        $this->visit($b, 3, 'm2');
+        self::assertSame([], $this->hereFor(3));
+
+        $b->adapter()->depart(self::ROOM, 'left behind by a dead worker', 9, ['member' => 'm4'], -4);
+        $this->visit($a, 4, 'm5');
+        self::assertSame([['member' => 'm2']], $this->hereFor(4));
+    }
+
+    /**
+     * Until the room is told, a return is taken without a word, so the wait lasts as long for whoever comes in.
+     */
+    #[Test]
+    #[DataProvider('adapters')]
+    public function oneWhoseTimeIsOverButIsNotToldYetIsHere(string $adapter): void
+    {
+        [$a, $b] = $this->start($adapter);
+        $a->adapter()->depart(self::ROOM, hash('sha256', "member\0m1"), 9, ['member' => 'm1'], -1);
+        $this->visit($b, 3, 'm2');
+        self::assertSame([['member' => 'm1']], $this->hereFor(3));
+
+        $this->visit($a, 4, 'm1');
+        self::assertSame([], $this->heardBy(3), 'and came back unheard');
+    }
+
+    /**
+     * Each node numbers its own sockets, so two of them may have the same number: neither is taken for the other.
+     */
+    #[Test]
+    public function aSocketOfAnotherNodeWithTheSameNumberIsHere(): void
+    {
+        [$a, $b] = $this->start('redis');
+        $this->visit($a, 7, 'm1');
+        $this->visit($b, 7, 'm2');
+        self::assertSame([['member' => 'm1']], $this->hereFor(7));
+
+        $this->visit($b, 8, 'm1');
+        self::assertEqualsCanonicalizing([['member' => 'm1'], ['member' => 'm2']], $this->hereFor(8), 'another page of one person names them as before');
+    }
+
+    /**
+     * One person is named once, by the page that is open, and one who waits in another room is not here.
+     */
+    #[Test]
+    #[DataProvider('adapters')]
+    public function onePersonIsHereOnce(string $adapter): void
+    {
+        [$a, $b] = $this->start($adapter);
+        $this->visit($a, 1, 'm1', ['page' => 'old']);
+        $this->visit($a, 2, 'm1', ['page' => 'open']);
+        $a->handleClose(1);
+        $b->adapter()->depart('another room', 'm6', 8, ['member' => 'm6'], 5);
+        $this->visit($b, 3, 'm2');
+
+        self::assertSame([['member' => 'm1', 'page' => 'open']], $this->hereFor(3));
+    }
+
     #[Test]
     #[DataProvider('adapters')]
     public function anotherPersonJoiningCancelsNothing(string $adapter): void
@@ -175,7 +265,7 @@ final class PresenceDepartureTest extends TestCase
         $hub = new Hub($adapter, $this->sender, new Wire(), 5, 'member');
         $this->hubs[] = $hub;
 
-        for ($i = 0; $adapter->depart('elsewhere', 'p' . $i, $i, 60); $i++) {
+        for ($i = 0; $adapter->depart('elsewhere', 'p' . $i, $i, null, 60); $i++) {
             self::assertLessThan(10000, $i);
         }
 
@@ -190,7 +280,7 @@ final class PresenceDepartureTest extends TestCase
     public function aRedisDepartureLeftByADeadNodeIsNeverTakenForAReturn(): void
     {
         $adapter = new RedisAdapter(fn(): FakeRedis => $this->redis, $this->sender, 'nodeA');
-        $adapter->depart(self::ROOM, 'person', 9, -120);
+        $adapter->depart(self::ROOM, 'person', 9, null, -120);
 
         self::assertFalse($adapter->returned(self::ROOM, 'person'));
     }
@@ -199,7 +289,7 @@ final class PresenceDepartureTest extends TestCase
     public function aDepartureLeftByADeadWorkerIsNeverTakenForAReturn(): void
     {
         $adapter = new TableAdapter($this->sender);
-        $adapter->depart(self::ROOM, 'person', 9, -120);
+        $adapter->depart(self::ROOM, 'person', 9, null, -120);
 
         self::assertFalse($adapter->returned(self::ROOM, 'person'));
         self::assertFalse($adapter->departed(self::ROOM, 'person', 9), 'and it is gone');
@@ -210,7 +300,7 @@ final class PresenceDepartureTest extends TestCase
     {
         $adapter = new RedisAdapter(fn(): FakeRedis => $this->redis, $this->sender, 'nodeA');
 
-        $adapter->depart(self::ROOM, 'person', 9, 5);
+        $adapter->depart(self::ROOM, 'person', 9, null, 5);
 
         self::assertTrue($adapter->returned(self::ROOM, 'person'));
         self::assertFalse($adapter->returned(self::ROOM, 'person'), 'taken once');
@@ -255,6 +345,22 @@ final class PresenceDepartureTest extends TestCase
         $this->relay();
 
         return $socket;
+    }
+
+    /**
+     * Whom the socket was told are here as it came in, the last time.
+     *
+     * @return list<mixed>
+     */
+    private function hereFor(int $fd): array
+    {
+        foreach (array_reverse($this->sender->eventsTo($fd)) as $event) {
+            if ($event['event'] === 'presence:here' && is_array($event['data']) && is_array($event['data']['members'] ?? null)) {
+                return array_values($event['data']['members']);
+            }
+        }
+
+        self::fail('nobody told it who is here');
     }
 
     private function relay(): void

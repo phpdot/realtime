@@ -83,7 +83,9 @@ final class TableAdapter implements Adapter
         $this->rooms->create();
 
         $this->departures = new Table($maxDepartures);
-        $this->departures->column('group', Table::TYPE_STRING, 40);
+        $this->departures->column('room', Table::TYPE_STRING, 40);
+        $this->departures->column('person', Table::TYPE_STRING, 64);
+        $this->departures->column('presence', Table::TYPE_STRING, $presenceBytes);
         $this->departures->column('until', Table::TYPE_INT);
         $this->departures->create();
     }
@@ -260,13 +262,7 @@ final class TableAdapter implements Adapter
     {
         $row = $this->fetch($this->connections, $fd);
 
-        if ($row === null || $this->str($row, 'presence') === '') {
-            return null;
-        }
-
-        $decoded = json_decode($this->str($row, 'presence'), true);
-
-        return is_array($decoded) ? $decoded : null;
+        return $row === null ? null : self::decodePresence($this->str($row, 'presence'));
     }
 
     public function seenIn(int $fd): array
@@ -343,10 +339,15 @@ final class TableAdapter implements Adapter
         }
     }
 
-    public function depart(string $room, string $person, int $fd, int $seconds): bool
+    public function depart(string $room, string $person, int $fd, null|array $presence, int $seconds): bool
     {
         $key = self::departureKey($room, $person, $fd);
-        $row = ['group' => self::departureGroup($room, $person), 'until' => time() + $seconds];
+        $row = [
+            'room' => sha1($room),
+            'person' => $person,
+            'presence' => $presence === null ? '' : json_encode($presence, JSON_THROW_ON_ERROR),
+            'until' => time() + $seconds,
+        ];
 
         if ($this->departures->count() >= $this->maxDepartures) {
             /**
@@ -370,13 +371,27 @@ final class TableAdapter implements Adapter
         return $this->departures->set($key, $row);
     }
 
+    public function waitedFor(string $room): array
+    {
+        [$room, $since, $waited] = [sha1($room), time() - self::TOLD_WITHIN, []];
+
+        foreach ($this->departures as $row) {
+            $until = $row['until'] ?? 0;
+
+            if (($row['room'] ?? null) === $room && is_int($until) && $until >= $since) {
+                $waited[$this->str($row, 'person')] = self::decodePresence($this->str($row, 'presence'));
+            }
+        }
+
+        return $waited;
+    }
+
     public function returned(string $room, string $person): bool
     {
-        $group = self::departureGroup($room, $person);
-        $now = time();
+        [$room, $now] = [sha1($room), time()];
 
         foreach ($this->departures as $key => $row) {
-            if (($row['group'] ?? null) !== $group) {
+            if (($row['room'] ?? null) !== $room || ($row['person'] ?? null) !== $person) {
                 continue;
             }
 
@@ -607,11 +622,13 @@ final class TableAdapter implements Adapter
     }
 
     /**
-     * The departures of one person in one room share this, so a return finds them.
+     * @return array<mixed, mixed>|null
      */
-    private static function departureGroup(string $room, string $person): string
+    private static function decodePresence(string $json): null|array
     {
-        return sha1($room . "\0" . $person);
+        $decoded = $json === '' ? null : json_decode($json, true);
+
+        return is_array($decoded) ? $decoded : null;
     }
 
     /**

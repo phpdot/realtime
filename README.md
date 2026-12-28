@@ -148,7 +148,7 @@ a room records only who is in it — so an update is what every room reads from 
 
 | The room hears | When | Data |
 |---|---|---|
-| `presence:here` | sent to the socket that joins | `{members: [presence, …], room}` |
+| `presence:here` | sent to the socket that joins: everyone else seen there, and whoever is [still waited for](#a-reload-is-not-a-departure) | `{members: [presence, …], room}` |
 | `presence:joined` | a socket joins | `{presence, fd, room}` |
 | `presence:updated` | a socket seen in the room changes what it shows | `{presence, fd, room}` |
 | `presence:left` | it leaves, closes, or its node dies | `{presence, fd, room}` |
@@ -164,13 +164,18 @@ see the person leave and join again. So when a socket that was seen in a room cl
 time, on any worker or node, the room is told neither: no `left` for the old socket, no `joined`
 for the new one. If nobody comes back, `left` is told once the wait is over.
 
+Whoever joins the room meanwhile will not be told of that return either, so their `presence:here`
+names the person who is waited for, once, with what they last showed. If the person does not come
+back, the newcomer hears `left` with everyone else.
+
 "The same person" is what the application names: the value of the presence key `presencePerson`
 (`member` by default). A socket whose presence has no such key is told left at once, as before;
 so is one that leaves a room or is evicted (only a close waits).
 
 How it holds across workers and nodes: on close, the worker records the departure in the adapter,
 keyed by the room and a hash of the person (`TableAdapter`: a table shared by the workers;
-`RedisAdapter`: a hash `{prefix}:leaving:{hash}` with a field per connection and an expiry). A
+`RedisAdapter`: a hash `{prefix}:leaving:{room}` with a field per person and connection, and an
+expiry), with what the socket showed. A
 join of the same person in that room takes one waiting departure with an atomic delete (the
 table's `del()`, Redis's `HDEL`): exactly one taker wins, so a departure is cancelled once. The
 worker that recorded it checks once a second (`Bridge\PresenceDepartures`) and, when the wait is

@@ -18,6 +18,12 @@ namespace PHPdot\Realtime\Contract;
 interface Adapter
 {
     /**
+     * How many seconds past its time a departure may still be on its way to being told: they are looked at once a
+     * second. One older was left behind by a worker that died, and is waited for by nobody.
+     */
+    public const int TOLD_WITHIN = 2;
+
+    /**
      * Add an fd to room(s). A room only records who is in it; what a connection shows is kept
      * once, on the connection ({@see self::show()}).
      *
@@ -178,11 +184,22 @@ interface Adapter
      * @param string $room
      * @param string $person A hash of the person's value, never the value itself
      * @param int $fd
+     * @param array<mixed, mixed>|null $presence What the connection showed, for whoever comes in meanwhile
      * @param int $seconds How long the departure waits before it is told
      *
      * @return bool Whether it was kept; one that was not is told at once
      */
-    public function depart(string $room, string $person, int $fd, int $seconds): bool;
+    public function depart(string $room, string $person, int $fd, null|array $presence, int $seconds): bool;
+
+    /**
+     * Whom this room still waits for, on every node: closed a moment ago, and not yet told gone, those included whose
+     * time is over but for {@see self::TOLD_WITHIN}.
+     *
+     * @param string $room
+     *
+     * @return array<string, array<mixed, mixed>|null> What each showed last, by the person's hash
+     */
+    public function waitedFor(string $room): array;
 
     /**
      * Takes one waiting departure of this person in this room, from any node: they came back, so neither their
