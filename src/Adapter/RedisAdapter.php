@@ -138,6 +138,10 @@ final class RedisAdapter implements MultiNodeAdapter
             return;
         }
 
+        /**
+         * A name that cannot be written is refused before it stands in the list, which could never be written again.
+         */
+        json_encode($rooms, JSON_THROW_ON_ERROR);
         $this->localFds[$fd] = true;
         $held->rooms = array_values(array_unique([...$held->rooms, ...$rooms]));
 
@@ -164,16 +168,14 @@ final class RedisAdapter implements MultiNodeAdapter
         }
 
         $this->forgetRooms($fd, $rooms);
-        [$left, $held->rooms] = [array_values(array_intersect($held->rooms, $rooms)), array_values(array_diff($held->rooms, $rooms))];
+        $left = array_values(array_intersect($held->rooms, $rooms));
+        $held->rooms = array_values(array_diff($held->rooms, $rooms));
         $held->seen = array_values(array_diff($held->seen, $rooms));
 
         try {
             $this->written($fd, $held, $rooms);
         } catch (Throwable $failure) {
-            /**
-             * The store may have it there still, so its close takes it out.
-             */
-            $held->rooms = array_values(array_unique([...$held->rooms, ...$left]));
+            $held->left = array_values(array_unique([...$held->left, ...$left]));
 
             throw $failure;
         }
@@ -190,12 +192,15 @@ final class RedisAdapter implements MultiNodeAdapter
 
         $held->isClosed = true;
         $this->forgetRooms($fd, $held->rooms);
+        unset($this->localFds[$fd]);
         $this->takenOut($fd, $held);
 
         /**
          * Only now: when the store failed, whoever asks again finds what is still to be taken out.
          */
-        unset($this->held[$fd], $this->localFds[$fd]);
+        if (($this->held[$fd] ?? null) === $held) {
+            unset($this->held[$fd]);
+        }
     }
 
     /**
@@ -238,7 +243,7 @@ final class RedisAdapter implements MultiNodeAdapter
     private function takenOut(int $fd, HeldRooms $held, array $changed = []): void
     {
         $this->redis()->inOneTrip(function (RedisCommands $redis) use ($fd, $held, $changed): void {
-            foreach (array_unique([...$held->rooms, ...$changed]) as $room) {
+            foreach (array_unique([...$held->rooms, ...$held->left, ...$changed]) as $room) {
                 $redis->hDel($this->roomKey($room), $this->member($fd));
             }
 
@@ -1044,22 +1049,39 @@ final class RedisAdapter implements MultiNodeAdapter
      */
     private function evictLocal(string $room, null|string $tag): void
     {
+        /**
+         * Those on their way in as well. None of them hears it from here on, whatever the store then answers.
+         */
+        $out = array_keys(array_filter(
+            $this->held,
+            fn(HeldRooms $held, int $fd): bool => in_array($room, $held->rooms, true) && ($tag === null || isset($this->localTags[$tag][$fd])),
+            ARRAY_FILTER_USE_BOTH,
+        ));
         $left = [];
+        $failed = null;
 
-        foreach (array_keys($this->localRooms[$room] ?? []) as $fd) {
-            if ($tag !== null && !isset($this->localTags[$tag][$fd])) {
-                continue;
+        foreach ($out as $fd) {
+            $this->forgetRooms($fd, [$room]);
+        }
+
+        foreach ($out as $fd) {
+            try {
+                if ($tag !== null && in_array($room, $this->seenIn($fd), true)) {
+                    $left[$fd] = $this->presenceOf($fd);
+                }
+
+                $this->del($fd, [$room]);
+            } catch (Throwable $failure) {
+                $failed ??= $failure;
             }
-
-            if ($tag !== null && in_array($room, $this->seenIn($fd), true)) {
-                $left[$fd] = $this->presenceOf($fd);
-            }
-
-            $this->del($fd, [$room]);
         }
 
         foreach ($left as $fd => $presence) {
             $this->broadcast(Event::presence('left', $presence, $fd, $room), [$room], []);
+        }
+
+        if ($failed !== null) {
+            throw $failed;
         }
     }
 

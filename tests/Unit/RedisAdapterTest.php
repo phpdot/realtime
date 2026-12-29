@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PHPdot\Realtime\Tests\Unit;
 
 use Closure;
+use JsonException;
 use PHPdot\Realtime\Adapter\RedisAdapter;
 use PHPdot\Realtime\Tests\Support\FakeRedis;
 use PHPdot\Realtime\Tests\Support\FakeSender;
@@ -290,6 +291,49 @@ final class RedisAdapterTest extends TestCase
         $this->adapter->delAll(1);
         self::assertSame([0, 0], [$this->adapter->count(['a']), $this->adapter->count(['b'])]);
         self::assertSame([], $this->left());
+    }
+
+    #[Test]
+    public function aNameThatCannotBeWrittenIsRefusedAndHoldsUpNothing(): void
+    {
+        $this->adapter->add(1, ['room']);
+
+        try {
+            $this->adapter->add(1, ["\xff"]);
+            self::fail('it cannot be written');
+        } catch (JsonException) {
+        }
+
+        $this->adapter->del(1, ['room']);
+        self::assertSame([], $this->adapter->roomsOf(1));
+        $this->adapter->delAll(1);
+        self::assertSame([], $this->left());
+    }
+
+    #[Test]
+    public function whoIsPutOutOfARoomHearsItNoMoreThoughTheStoreFailsForAnotherOfThem(): void
+    {
+        $evict = (string) json_encode(['node' => 'nodeB', 'kind' => 'evict', 'rooms' => ['room'], 'tag' => null]);
+        $this->adapter->add(1, ['room']);
+        $this->adapter->add(2, ['room']);
+        $this->redis->onTheWay = static fn() => throw new RuntimeException('away');
+
+        try {
+            $this->adapter->deliver($evict);
+            self::fail('it failed for one');
+        } catch (RuntimeException) {
+        }
+
+        $this->adapter->deliver((string) json_encode(['node' => 'nodeB', 'rooms' => ['room'], 'except' => [], 'frame' => 'FRAME']));
+        self::assertSame([], $this->sender->sent);
+        self::assertSame([[], []], [$this->adapter->roomsOf(1), $this->adapter->roomsOf(2)]);
+        self::assertSame(1, $this->adapter->count(['room']), 'the store has it for the first still');
+        $this->adapter->delAll(1);
+        self::assertSame(0, $this->adapter->count(['room']), 'its close takes it out');
+
+        $this->redis->onTheWay = fn() => $this->adapter->deliver($evict);
+        $this->adapter->add(3, ['room']);
+        self::assertSame([], $this->adapter->roomsOf(3), 'one on its way in is put out with them');
     }
 
     #[Test]

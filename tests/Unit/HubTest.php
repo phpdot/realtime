@@ -287,6 +287,50 @@ final class HubTest extends TestCase
         self::assertSame([], array_filter([...$redis->hashes, ...$redis->sets]));
     }
 
+    #[Test]
+    public function aSocketUnderTheNumberOfOneTheStoreStillHoldsIsItsOwn(): void
+    {
+        [$hub, $redis] = $this->overRedis();
+        $hub->handleOpen(1, self::createStub(ServerRequestInterface::class));
+        $hub->subscribeRooms(1, ['before']);
+        $redis->onTheWay = static fn() => throw new RuntimeException('away');
+
+        try {
+            $hub->handleClose(1);
+            self::fail('it failed');
+        } catch (RuntimeException) {
+        }
+
+        $hub->handleOpen(1, self::createStub(ServerRequestInterface::class));
+        $hub->subscribeRooms(1, ['new']);
+
+        self::assertSame([0, 1], [$redis->hLen('rt:room:before'), $redis->hLen('rt:room:new')]);
+        self::assertSame(0, $hub->closeLeftOver());
+        self::assertSame(1, $redis->hLen('rt:room:new'));
+        $hub->handleClose(1);
+        self::assertSame([], array_filter([...$redis->hashes, ...$redis->sets]));
+    }
+
+    #[Test]
+    public function aRoomIsToldOnceThatASocketLeftHoweverOftenTheStoreFails(): void
+    {
+        [$hub, $redis] = $this->overRedis();
+        $hub->handleOpen(1, self::createStub(ServerRequestInterface::class));
+        $hub->joinRooms(1, ['room'], false);
+        $told = static fn(): int => count(array_filter($redis->published, static fn(array $one): bool => str_contains($one['message'], 'presence:left')));
+        $redis->onTheWay = static fn() => throw new RuntimeException('away');
+
+        try {
+            $hub->handleClose(1);
+            self::fail('it failed');
+        } catch (RuntimeException) {
+        }
+
+        self::assertSame(1, $told());
+        self::assertSame(1, $hub->closeLeftOver());
+        self::assertSame(1, $told());
+    }
+
     /**
      * @return array{Hub, FakeRedis}
      */

@@ -25,6 +25,7 @@ use PHPdot\Contracts\Realtime\SocketIdentity;
 use PHPdot\Contracts\Realtime\SocketStandingInterface;
 use PHPdot\Contracts\Server\ConnectionSenderInterface;
 use PHPdot\Realtime\Contract\Adapter;
+use PHPdot\Realtime\Exception\RealtimeException;
 use Psr\Http\Message\ServerRequestInterface;
 use SensitiveParameter;
 use Throwable;
@@ -58,11 +59,19 @@ final class Hub
     private array $departures = [];
 
     /**
-     * Sockets that closed while the store failed: what it still holds of them is taken out as soon as it answers.
+     * Sockets that closed while the store failed, each with the rooms that were told it is gone: what the store still
+     * holds of them is taken out as soon as it answers.
+     *
+     * @var array<int, array<string, true>>
+     */
+    private array $unclosed = [];
+
+    /**
+     * Sockets being taken out of the store in this moment.
      *
      * @var array<int, true>
      */
-    private array $unclosed = [];
+    private array $leaving = [];
 
     /**
      * Track sockets and rooms and fan events out through the adapter.
@@ -114,6 +123,17 @@ final class Hub
      */
     public function handleOpen(int $fd, ServerRequestInterface $request): void
     {
+        /**
+         * Another had this number, and the store holds it still: it goes first, or this one is taken for it.
+         */
+        if (isset($this->leaving[$fd])) {
+            throw new RealtimeException('The socket that had this number before is still being closed.');
+        }
+
+        if (isset($this->unclosed[$fd])) {
+            $this->leaveAll($fd);
+        }
+
         $socket = new Socket($fd, $request, $this);
         $this->sockets[$fd] = $socket;
         $this->lastSeen[$fd] = microtime(true);
@@ -174,10 +194,6 @@ final class Hub
         } finally {
             try {
                 $this->leaveAll($fd);
-            } catch (Throwable $failure) {
-                $this->unclosed[$fd] = true;
-
-                throw $failure;
             } finally {
                 unset($this->lastSeen[$fd], $this->sockets[$fd]);
             }
@@ -195,8 +211,6 @@ final class Hub
         $done = 0;
 
         foreach (array_keys($this->unclosed) as $fd) {
-            unset($this->unclosed[$fd]);
-
             if (!$this->leaveOrLater($fd)) {
                 break;
             }
@@ -214,49 +228,51 @@ final class Hub
 
             return true;
         } catch (Throwable) {
-            $this->unclosed[$fd] = true;
-
             return false;
         }
     }
 
     /**
-     * Out of every room, and each it was seen in told so, or told once the wait for its person is over.
+     * Out of every room, and each it was seen in told so, or told once the wait for its person is over. What fails is
+     * kept to be done later, and a room that was told is not told again then.
      */
     private function leaveAll(int $fd): void
     {
+        $told = $this->unclosed[$fd] ?? [];
+        unset($this->unclosed[$fd]);
+        $this->leaving[$fd] = true;
+
+        try {
+            foreach (array_filter($this->adapter->seenIn($fd), static fn(string $room): bool => !isset($told[$room])) as $room) {
+                $this->tellLeft($fd, $room);
+                $told[$room] = true;
+            }
+
+            $this->adapter->delAll($fd);
+        } catch (Throwable $failure) {
+            $this->unclosed[$fd] = $told;
+
+            throw $failure;
+        } finally {
+            unset($this->leaving[$fd]);
+        }
+    }
+
+    private function tellLeft(int $fd, string $room): void
+    {
         $presence = $this->adapter->presenceOf($fd);
         $person = $this->person($presence);
-        $due = microtime(true) + $this->leaveSeconds;
 
-        foreach ($this->adapter->seenIn($fd) as $room) {
-            if ($person === null) {
-                $this->adapter->broadcast(
-                    Event::presence('left', $presence, $fd, $room),
-                    [$room],
-                    [$fd],
-                );
+        /**
+         * A departure the store cannot keep (a full table) is told at once rather than lost.
+         */
+        if ($person === null || !$this->adapter->depart($room, $person, $fd, $presence, $this->leaveSeconds)) {
+            $this->adapter->broadcast(Event::presence('left', $presence, $fd, $room), [$room], [$fd]);
 
-                continue;
-            }
-
-            /**
-             * A departure the store cannot keep (a full table) is told at once rather than lost.
-             */
-            if (!$this->adapter->depart($room, $person, $fd, $presence, $this->leaveSeconds)) {
-                $this->adapter->broadcast(
-                    Event::presence('left', $presence, $fd, $room),
-                    [$room],
-                    [$fd],
-                );
-
-                continue;
-            }
-
-            $this->departures[] = ['room' => $room, 'person' => $person, 'fd' => $fd, 'presence' => $presence, 'due' => $due];
+            return;
         }
 
-        $this->adapter->delAll($fd);
+        $this->departures[] = ['room' => $room, 'person' => $person, 'fd' => $fd, 'presence' => $presence, 'due' => microtime(true) + $this->leaveSeconds];
     }
 
     /**
@@ -575,13 +591,22 @@ final class Hub
      */
     public function joinRooms(int $fd, array $rooms, bool $told = true): void
     {
-        if (!isset($this->sockets[$fd])) {
+        $socket = $this->sockets[$fd] ?? null;
+
+        if ($socket === null) {
             return;
         }
 
         $presence = $this->adapter->presenceOf($fd);
 
         foreach ($rooms as $room) {
+            /**
+             * It closed while the store was asked: entered now, it would stay there.
+             */
+            if (($this->sockets[$fd] ?? null) !== $socket) {
+                return;
+            }
+
             $person = $this->person($presence);
 
             /**

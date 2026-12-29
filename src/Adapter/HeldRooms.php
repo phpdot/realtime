@@ -29,6 +29,13 @@ final class HeldRooms
     public array $seen = [];
 
     /**
+     * Those it left while the store failed, which may have it there still: its close takes them out.
+     *
+     * @var list<string>
+     */
+    public array $left = [];
+
+    /**
      * Its close has begun: whatever is still on its way to the store is taken out again.
      */
     public bool $isClosed = false;
