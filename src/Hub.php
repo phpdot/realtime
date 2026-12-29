@@ -25,6 +25,7 @@ use PHPdot\Contracts\Realtime\SocketIdentity;
 use PHPdot\Contracts\Realtime\SocketStandingInterface;
 use PHPdot\Contracts\Server\ConnectionSenderInterface;
 use PHPdot\Realtime\Contract\Adapter;
+use PHPdot\Realtime\Contract\ReceiveTimes;
 use PHPdot\Realtime\Exception\RealtimeException;
 use Psr\Http\Message\ServerRequestInterface;
 use SensitiveParameter;
@@ -43,9 +44,9 @@ final class Hub
     private array $onConnectionHandlers = [];
 
     /**
-     * fd → last time (microtime) a frame was received FROM the client. Refreshed on
-     * every inbound frame (incl. PONGs via touch()); heartbeat() reaps fds idle past
-     * the timeout. Per-worker, same locality as $sockets.
+     * fd → last time (microtime) the transport handler gave a message of the client to touch().
+     * The answer to a ping is not among them: heartbeat() asks the sender for that before it
+     * reaps. Per-worker, same locality as $sockets.
      *
      * @var array<int, float>
      */
@@ -360,8 +361,8 @@ final class Hub
     }
 
     /**
-     * Refresh an fd's last-seen time — any inbound frame (including a PONG) means the
-     * client is alive. The transport handler calls this on every received WS frame.
+     * Refresh an fd's last-seen time: its client is alive. The transport handler calls this on every
+     * message it receives. A PONG does not come to it: the server keeps those to itself.
      *
      * @param float|null $at Timestamp to record (microtime); defaults to now. Injectable for tests.
      * @param int $fd
@@ -376,14 +377,18 @@ final class Hub
     }
 
     /**
-     * Heartbeat sweep — run on a timer, per worker. PINGs every recently-seen connection
-     * (eliciting a PONG that refreshes last-seen) and disconnects any idle longer than
-     * $idleTimeout seconds — a vanished client that stopped answering. The disconnect
-     * flows through the transport's close event → handleClose() cleanup. This is the only
-     * reliable way to reap a dead PUSH connection (TCP keepalive never fires when the
-     * server is actively pushing; verified via a network-partition test).
+     * Heartbeat sweep — run on a timer, per worker. PINGs every recently-heard connection
+     * and disconnects any idle longer than $idleTimeout seconds — a vanished client that
+     * stopped answering. The disconnect flows through the transport's close event →
+     * handleClose() cleanup. This is the only reliable way to reap a dead PUSH connection
+     * (TCP keepalive never fires when the server is actively pushing; verified via a
+     * network-partition test).
      *
-     * @param float $idleTimeout Seconds without an inbound frame before a connection is reaped.
+     * A page that only listens is heard by its PONGs, which only the sender knows of
+     * ({@see ReceiveTimes}): ProcessSender does, in a worker. With a sender that does not,
+     * a page has to send something more often than $idleTimeout.
+     *
+     * @param float $idleTimeout Seconds without a sign of the client before a connection is reaped.
      * @param float|null $now Current time (microtime); injectable for tests.
      *
      * @return int Number of connections reaped.
@@ -394,7 +399,7 @@ final class Hub
         $stale = [];
 
         foreach (array_keys($this->sockets) as $fd) {
-            if ($now - ($this->lastSeen[$fd] ?? $now) > $idleTimeout) {
+            if ($now - ($this->lastSeen[$fd] ?? $now) > $idleTimeout && $now - $this->lastReceived($fd) > $idleTimeout) {
                 $stale[] = $fd;
             } else {
                 $this->sender->pingWs($fd);
@@ -406,6 +411,11 @@ final class Hub
         }
 
         return count($stale);
+    }
+
+    private function lastReceived(int $fd): float
+    {
+        return $this->sender instanceof ReceiveTimes ? $this->sender->lastReceived($fd) ?? 0.0 : 0.0;
     }
 
     /**

@@ -243,7 +243,8 @@ sockets leave, the rest of the room hears `presence:left` for each that was seen
 A laptop asleep or a dropped network leaves a half-open connection. With `phpdot/server`,
 `Bridge\SocketHeartbeat` runs in every worker with no code in the host: every
 `heartbeatSeconds` it pings the worker's sockets and closes those silent for
-`silentAfterSeconds` (code 1001).
+`silentAfterSeconds` (code 1001). A browser answers a ping by itself, and the answer counts:
+a page that only listens keeps its socket.
 
 ```php
 // config/realtime.php
