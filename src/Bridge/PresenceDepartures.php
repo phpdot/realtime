@@ -24,6 +24,11 @@ use Throwable;
 #[Singleton]
 final class PresenceDepartures
 {
+    /**
+     * How often what a failing store left of closed sockets is tried again.
+     */
+    private const int LEFT_OVER_MS = 5000;
+
     private readonly Ticker $ticker;
 
     public function __construct(
@@ -43,6 +48,8 @@ final class PresenceDepartures
         if ($this->config->presenceLeaveSeconds > 0) {
             $this->ticker->every(1000, $this->hub->settleDepartures(...));
         }
+
+        $this->ticker->every(self::LEFT_OVER_MS, $this->hub->closeLeftOver(...));
     }
 
     /**

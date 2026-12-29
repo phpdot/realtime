@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace PHPdot\Realtime\Tests\Unit;
 
+use PHPdot\Realtime\Adapter\RedisAdapter;
 use PHPdot\Realtime\Adapter\TableAdapter;
 use PHPdot\Realtime\Hub;
 use PHPdot\Realtime\Socket;
+use PHPdot\Realtime\Tests\Support\FakeRedis;
 use PHPdot\Realtime\Tests\Support\FakeSender;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
+use RuntimeException;
 
 /**
  * Locks the Hub engine (rooms, presence, broadcast targeting, disconnect) against
@@ -230,6 +233,68 @@ final class HubTest extends TestCase
         self::assertNotNull($socket);
 
         return $socket;
+    }
+
+    #[Test]
+    public function aSocketTheStoreFailsAtItsOpeningIsHeldNoLonger(): void
+    {
+        [$hub, $redis] = $this->overRedis();
+        $redis->onTheWay = static fn() => throw new RuntimeException('away');
+
+        try {
+            $hub->handleOpen(1, self::createStub(ServerRequestInterface::class));
+            self::fail('it failed');
+        } catch (RuntimeException) {
+        }
+
+        self::assertNull($hub->socket(1));
+        self::assertSame([], array_filter([...$redis->hashes, ...$redis->sets]));
+    }
+
+    #[Test]
+    public function aSocketTheStoreFailsAtItsCloseIsLetGoOfAndTakenOutOnceItAnswers(): void
+    {
+        [$hub, $redis] = $this->overRedis();
+        $hub->handleOpen(1, self::createStub(ServerRequestInterface::class));
+        $hub->subscribeRooms(1, ['room']);
+        $redis->onTheWay = static fn() => throw new RuntimeException('away');
+
+        try {
+            $hub->handleClose(1);
+            self::fail('it failed');
+        } catch (RuntimeException) {
+        }
+
+        self::assertNull($hub->socket(1));
+        self::assertSame(1, $redis->hLen('rt:room:room'), 'the store was not told');
+
+        $redis->onTheWay = static fn() => throw new RuntimeException('still away');
+        self::assertSame(0, $hub->closeLeftOver());
+        self::assertSame(1, $hub->closeLeftOver());
+        self::assertSame(0, $hub->closeLeftOver(), 'once');
+        self::assertSame([], array_filter([...$redis->hashes, ...$redis->sets]));
+    }
+
+    #[Test]
+    public function aRoomAskedForAfterTheCloseIsNotEntered(): void
+    {
+        [$hub, $redis] = $this->overRedis();
+        $hub->handleOpen(1, self::createStub(ServerRequestInterface::class));
+        $hub->handleClose(1);
+        $hub->subscribeRooms(1, ['room']);
+        $hub->joinRooms(1, ['room']);
+
+        self::assertSame([], array_filter([...$redis->hashes, ...$redis->sets]));
+    }
+
+    /**
+     * @return array{Hub, FakeRedis}
+     */
+    private function overRedis(): array
+    {
+        $redis = new FakeRedis();
+
+        return [new Hub(new RedisAdapter(static fn(): FakeRedis => $redis, $this->sender, 'nodeA'), $this->sender), $redis];
     }
 
     private function joinRoom(int $fd, string $userId): Socket

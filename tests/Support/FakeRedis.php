@@ -136,8 +136,22 @@ final class FakeRedis implements RedisCommands
         return $this->strings[$key] ?? null;
     }
 
+    /**
+     * What happens while a trip is on its way, once: another change of the same socket, or the store failing.
+     *
+     * @var (Closure(): void)|null
+     */
+    public Closure|null $onTheWay = null;
+
     public function inOneTrip(Closure $write): void
     {
+        $meanwhile = $this->onTheWay;
+        $this->onTheWay = null;
+
+        if ($meanwhile !== null) {
+            $meanwhile();
+        }
+
         $write($this);
     }
 }

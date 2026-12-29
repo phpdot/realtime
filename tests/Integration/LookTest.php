@@ -79,27 +79,27 @@ final class LookTest extends TestCase
     }
 
     #[Test]
-    public function howeverManyRoomsALineEntersItIsOneTripToReadAndOneToWrite(): void
+    public function howeverManyRoomsALineEntersItIsOneTrip(): void
     {
         $lines = new RedisAdapter(fn(): RedisConnectionCommands => new RedisConnectionCommands(fn(): RedisConnection => $this->lent), new FakeSender(), 'node-b', $this->prefix);
         $rooms = ['one', 'two', 'three', 'four', 'five'];
         $this->borrowed = 0;
 
         $lines->add(7, $rooms, true);
-        self::assertSame(2, $this->borrowed);
+        self::assertSame(1, $this->borrowed);
         self::assertSame($rooms, $lines->roomsOf(7));
         self::assertSame($rooms, $lines->seenIn(7));
         self::assertSame(1, $lines->count(['three']));
 
         $this->borrowed = 0;
         $lines->del(7, ['two', 'three']);
-        self::assertSame(2, $this->borrowed);
+        self::assertSame(1, $this->borrowed);
         self::assertSame(['one', 'four', 'five'], $lines->roomsOf(7));
         self::assertSame(0, $lines->count(['three']));
 
         $this->borrowed = 0;
         $lines->delAll(7);
-        self::assertSame(2, $this->borrowed);
+        self::assertSame(1, $this->borrowed);
         self::assertSame([], $lines->roomsOf(7));
         self::assertSame(0, $lines->count(['one']));
         self::assertSame([], $this->real->getClient()->keys($this->prefix . ':*node-b*'));

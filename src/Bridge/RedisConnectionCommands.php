@@ -28,6 +28,7 @@ namespace PHPdot\Realtime\Bridge;
 
 use Closure;
 use PHPdot\Realtime\Contract\RedisCommands;
+use PHPdot\Realtime\Exception\RealtimeException;
 use PHPdot\Redis\RedisConnection;
 use Throwable;
 
@@ -96,7 +97,12 @@ final readonly class RedisConnectionCommands implements RedisCommands
 
         $asked->hGetAll($whole);
         $answers = $asked->exec();
-        $answers = is_array($answers) ? array_values($answers) : [];
+
+        if (!is_array($answers)) {
+            throw new RealtimeException('Redis gave no answer to who is here.');
+        }
+
+        $answers = array_values($answers);
         $departures = array_pop($answers);
         $clean = [];
 

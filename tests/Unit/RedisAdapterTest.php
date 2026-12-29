@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace PHPdot\Realtime\Tests\Unit;
 
+use Closure;
 use PHPdot\Realtime\Adapter\RedisAdapter;
 use PHPdot\Realtime\Tests\Support\FakeRedis;
 use PHPdot\Realtime\Tests\Support\FakeSender;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 /**
  * Locks the RedisAdapter contract: membership/identity live in Redis (global,
@@ -272,5 +275,102 @@ final class RedisAdapterTest extends TestCase
             'except' => $except,
             'frame' => $frame,
         ], JSON_THROW_ON_ERROR);
+    }
+
+    #[Test]
+    public function twoRoomsEnteredInTheSameMomentAreBothKeptAndBothLeft(): void
+    {
+        $this->adapter->add(1, []);
+        $this->redis->onTheWay = fn() => $this->adapter->add(1, ['b']);
+        $this->adapter->add(1, ['a']);
+
+        self::assertSame(['a', 'b'], $this->adapter->roomsOf(1));
+        self::assertSame('["a","b"]', $this->redis->hGet('rt:conn:nodeA:1', 'rooms'), 'whoever clears up after a dead node reads it here');
+
+        $this->adapter->delAll(1);
+        self::assertSame([0, 0], [$this->adapter->count(['a']), $this->adapter->count(['b'])]);
+        self::assertSame([], $this->left());
+    }
+
+    #[Test]
+    public function aRoomLeftWhileItIsEnteredIsLeft(): void
+    {
+        $this->adapter->add(1, []);
+        $this->redis->onTheWay = fn() => $this->adapter->del(1, ['room']);
+        $this->adapter->add(1, ['room']);
+
+        self::assertSame([], $this->adapter->roomsOf(1));
+        self::assertSame(0, $this->adapter->count(['room']));
+        self::assertSame('[]', $this->redis->hGet('rt:conn:nodeA:1', 'rooms'));
+    }
+
+    /**
+     * @return iterable<string, array{Closure(RedisAdapter): void}>
+     */
+    public static function late(): iterable
+    {
+        yield 'entering a room' => [static fn(RedisAdapter $adapter) => $adapter->add(1, ['late'], true)];
+        yield 'leaving one' => [static fn(RedisAdapter $adapter) => $adapter->del(1, ['room'])];
+    }
+
+    /**
+     * @param Closure(RedisAdapter): void $change
+     */
+    #[Test]
+    #[DataProvider('late')]
+    public function aSocketThatClosesWhileItsRoomsChangeLeavesNothingBehind(Closure $change): void
+    {
+        $this->adapter->add(1, ['room'], true);
+        $this->redis->onTheWay = fn() => $this->adapter->delAll(1);
+        $change($this->adapter);
+
+        self::assertSame([], $this->left());
+        $this->adapter->deliver((string) json_encode(['node' => 'nodeB', 'rooms' => ['late', 'room'], 'except' => [], 'frame' => 'FRAME']));
+        self::assertSame([], $this->sender->sent);
+    }
+
+    #[Test]
+    public function aRoomTheStoreFailedToWriteIsNotHeardAndIsLeftAtTheClose(): void
+    {
+        $this->adapter->add(1, []);
+        $this->redis->onTheWay = static fn() => throw new RuntimeException('away');
+
+        try {
+            $this->adapter->add(1, ['room']);
+            self::fail('it failed');
+        } catch (RuntimeException) {
+        }
+
+        $this->adapter->deliver((string) json_encode(['node' => 'nodeB', 'rooms' => ['room'], 'except' => [], 'frame' => 'FRAME']));
+        self::assertSame([], $this->sender->sent);
+        $this->redis->hSet('rt:room:room', 'nodeA:1', '1');
+        $this->adapter->delAll(1);
+        self::assertSame([], $this->left());
+    }
+
+    #[Test]
+    public function aCloseTheStoreFailedToHearIsDoneWhenItIsAskedAgain(): void
+    {
+        $this->adapter->add(1, ['room']);
+        $this->redis->onTheWay = static fn() => throw new RuntimeException('away');
+
+        try {
+            $this->adapter->delAll(1);
+            self::fail('it failed');
+        } catch (RuntimeException) {
+        }
+
+        $this->adapter->delAll(1);
+        self::assertSame([], $this->left());
+    }
+
+    /**
+     * What the store still holds of any socket.
+     *
+     * @return array<string, mixed>
+     */
+    private function left(): array
+    {
+        return array_filter([...$this->redis->hashes, ...$this->redis->sets]);
     }
 }

@@ -27,6 +27,7 @@ use PHPdot\Contracts\Server\ConnectionSenderInterface;
 use PHPdot\Realtime\Contract\Adapter;
 use Psr\Http\Message\ServerRequestInterface;
 use SensitiveParameter;
+use Throwable;
 
 final class Hub
 {
@@ -55,6 +56,13 @@ final class Hub
      * @var list<array{room: string, person: string, fd: int, presence: array<mixed, mixed>|null, due: float}>
      */
     private array $departures = [];
+
+    /**
+     * Sockets that closed while the store failed: what it still holds of them is taken out as soon as it answers.
+     *
+     * @var array<int, true>
+     */
+    private array $unclosed = [];
 
     /**
      * Track sockets and rooms and fan events out through the adapter.
@@ -96,7 +104,8 @@ final class Hub
     }
 
     /**
-     * Called on WS open — creates a Socket, fires onConnection.
+     * Called on WS open — creates a Socket, fires onConnection. One that fails here is held no longer: no close is
+     * heard of a socket that never opened.
      *
      * @param int $fd
      * @param ServerRequestInterface $request
@@ -109,10 +118,17 @@ final class Hub
         $this->sockets[$fd] = $socket;
         $this->lastSeen[$fd] = microtime(true);
 
-        $this->adapter->add($fd, []);
+        try {
+            $this->adapter->add($fd, []);
 
-        foreach ($this->onConnectionHandlers as $handler) {
-            $handler($socket);
+            foreach ($this->onConnectionHandlers as $handler) {
+                $handler($socket);
+            }
+        } catch (Throwable $failure) {
+            unset($this->lastSeen[$fd], $this->sockets[$fd]);
+            $this->leaveOrLater($fd);
+
+            throw $failure;
         }
     }
 
@@ -144,7 +160,8 @@ final class Hub
     }
 
     /**
-     * Called on WS close — fires disconnect handlers, cleans up adapter, presence:left.
+     * Called on WS close — fires disconnect handlers, cleans up adapter, presence:left. The socket is let go of whatever
+     * fails; what the store could not be told then, it is told later.
      *
      * @param int $fd
      *
@@ -152,12 +169,62 @@ final class Hub
      */
     public function handleClose(int $fd): void
     {
-        $socket = $this->sockets[$fd] ?? null;
+        try {
+            ($this->sockets[$fd] ?? null)?->fireDisconnect();
+        } finally {
+            try {
+                $this->leaveAll($fd);
+            } catch (Throwable $failure) {
+                $this->unclosed[$fd] = true;
 
-        if ($socket !== null) {
-            $socket->fireDisconnect();
+                throw $failure;
+            } finally {
+                unset($this->lastSeen[$fd], $this->sockets[$fd]);
+            }
+        }
+    }
+
+    /**
+     * Takes out of the store what failed to be when its socket closed. A timer calls it; it stops at the first that
+     * fails again, for the store is then still away.
+     *
+     * @return int How many were taken out
+     */
+    public function closeLeftOver(): int
+    {
+        $done = 0;
+
+        foreach (array_keys($this->unclosed) as $fd) {
+            unset($this->unclosed[$fd]);
+
+            if (!$this->leaveOrLater($fd)) {
+                break;
+            }
+
+            $done++;
         }
 
+        return $done;
+    }
+
+    private function leaveOrLater(int $fd): bool
+    {
+        try {
+            $this->leaveAll($fd);
+
+            return true;
+        } catch (Throwable) {
+            $this->unclosed[$fd] = true;
+
+            return false;
+        }
+    }
+
+    /**
+     * Out of every room, and each it was seen in told so, or told once the wait for its person is over.
+     */
+    private function leaveAll(int $fd): void
+    {
         $presence = $this->adapter->presenceOf($fd);
         $person = $this->person($presence);
         $due = microtime(true) + $this->leaveSeconds;
@@ -190,8 +257,6 @@ final class Hub
         }
 
         $this->adapter->delAll($fd);
-
-        unset($this->lastSeen[$fd], $this->sockets[$fd]);
     }
 
     /**
@@ -510,6 +575,10 @@ final class Hub
      */
     public function joinRooms(int $fd, array $rooms, bool $told = true): void
     {
+        if (!isset($this->sockets[$fd])) {
+            return;
+        }
+
         $presence = $this->adapter->presenceOf($fd);
 
         foreach ($rooms as $room) {
@@ -579,6 +648,13 @@ final class Hub
      */
     public function subscribeRooms(int $fd, array $rooms): void
     {
+        /**
+         * Its close came first: nobody is left to hear them.
+         */
+        if (!isset($this->sockets[$fd])) {
+            return;
+        }
+
         $this->adapter->add($fd, $rooms);
     }
 

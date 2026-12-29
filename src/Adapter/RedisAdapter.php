@@ -41,6 +41,7 @@ use PHPdot\Realtime\Contract\RedisCommands;
 use PHPdot\Realtime\Event;
 use PHPdot\Realtime\Exception\InvalidPresenceException;
 use PHPdot\Realtime\Exception\InvalidTagException;
+use Throwable;
 
 final class RedisAdapter implements MultiNodeAdapter
 {
@@ -100,6 +101,13 @@ final class RedisAdapter implements MultiNodeAdapter
     private array $localRooms = [];
 
     /**
+     * What each local socket is in, by fd.
+     *
+     * @var array<int, HeldRooms>
+     */
+    private array $held = [];
+
+    /**
      * Back rooms, presence, and cross-node broadcast relay with Redis.
      *
      * @param Closure(): RedisCommands $connect Yields a coroutine-safe command connection.
@@ -124,93 +132,133 @@ final class RedisAdapter implements MultiNodeAdapter
 
     public function add(int $fd, array $rooms, bool $seen = false): void
     {
-        $redis = $this->redis();
-        $member = $this->member($fd);
-        $connKey = $this->connKey($fd);
-        $conn = $redis->hGetAll($connKey);
+        $held = $this->held[$fd] ??= new HeldRooms();
 
-        $merged = array_values(array_unique([...$this->decodeStringList($conn['rooms'] ?? ''), ...$rooms]));
-        $seenIn = $this->decodeStringList($conn['seen'] ?? '');
-
-        if ($seen) {
-            $seenIn = array_values(array_unique([...$seenIn, ...$rooms]));
+        if ($held->isClosed) {
+            return;
         }
 
-        [$allRooms, $allSeen] = [json_encode($merged, JSON_THROW_ON_ERROR), json_encode($seenIn, JSON_THROW_ON_ERROR)];
-        $redis->inOneTrip(function (RedisCommands $redis) use ($connKey, $allRooms, $allSeen, $rooms, $member, $fd): void {
-            $redis->hSet($connKey, 'rooms', $allRooms);
-            $redis->hSet($connKey, 'seen', $allSeen);
-
-            foreach ($rooms as $room) {
-                $redis->hSet($this->roomKey($room), $member, '1');
-            }
-
-            $redis->sAdd($this->nodeConnsKey($this->nodeId), (string) $fd);
-        });
-
         $this->localFds[$fd] = true;
-        foreach ($rooms as $room) {
+        $held->rooms = array_values(array_unique([...$held->rooms, ...$rooms]));
+
+        if ($seen) {
+            $held->seen = array_values(array_unique([...$held->seen, ...$rooms]));
+        }
+
+        $this->written($fd, $held, $rooms);
+
+        /**
+         * It hears a room only once the store has it there, and not one it left or was closed out of meanwhile.
+         */
+        foreach ($held->isClosed ? [] : array_intersect($rooms, $held->rooms) as $room) {
             $this->localRooms[$room][$fd] = true;
         }
     }
 
     public function del(int $fd, array $rooms): void
     {
-        $redis = $this->redis();
-        $member = $this->member($fd);
-        $connKey = $this->connKey($fd);
-        $conn = $redis->hGetAll($connKey);
-        $remaining = array_values(array_diff($this->decodeStringList($conn['rooms'] ?? ''), $rooms));
-        $seenIn = array_values(array_diff($this->decodeStringList($conn['seen'] ?? ''), $rooms));
-        [$allRooms, $allSeen] = [json_encode($remaining, JSON_THROW_ON_ERROR), json_encode($seenIn, JSON_THROW_ON_ERROR)];
-        $redis->inOneTrip(function (RedisCommands $redis) use ($connKey, $allRooms, $allSeen, $rooms, $member): void {
-            foreach ($rooms as $room) {
-                $redis->hDel($this->roomKey($room), $member);
-            }
+        $held = $this->held[$fd] ?? null;
 
-            $redis->hSet($connKey, 'rooms', $allRooms);
-            $redis->hSet($connKey, 'seen', $allSeen);
-        });
+        if ($held === null || $held->isClosed) {
+            return;
+        }
 
-        foreach ($rooms as $room) {
-            unset($this->localRooms[$room][$fd]);
-            if (($this->localRooms[$room] ?? []) === []) {
-                unset($this->localRooms[$room]);
-            }
+        $this->forgetRooms($fd, $rooms);
+        [$left, $held->rooms] = [array_values(array_intersect($held->rooms, $rooms)), array_values(array_diff($held->rooms, $rooms))];
+        $held->seen = array_values(array_diff($held->seen, $rooms));
+
+        try {
+            $this->written($fd, $held, $rooms);
+        } catch (Throwable $failure) {
+            /**
+             * The store may have it there still, so its close takes it out.
+             */
+            $held->rooms = array_values(array_unique([...$held->rooms, ...$left]));
+
+            throw $failure;
         }
     }
 
     public function delAll(int $fd): void
     {
-        $redis = $this->redis();
-        $member = $this->member($fd);
-        $connKey = $this->connKey($fd);
-        $conn = $redis->hGetAll($connKey);
-
         $this->forgetTags($fd);
+        $held = $this->held[$fd] ?? null;
 
-        if ($conn === []) {
+        if ($held === null) {
             return;
         }
 
-        $rooms = $this->decodeStringList($conn['rooms'] ?? '');
+        $held->isClosed = true;
+        $this->forgetRooms($fd, $held->rooms);
+        $this->takenOut($fd, $held);
 
+        /**
+         * Only now: when the store failed, whoever asks again finds what is still to be taken out.
+         */
+        unset($this->held[$fd], $this->localFds[$fd]);
+    }
+
+    /**
+     * Writes the socket's own list of rooms, and into each of these whether it is in it, in one trip. Two changes of one
+     * socket may reach the store in the other order, so what stands is written again when it is another by then; one
+     * closed meanwhile is taken out again whole.
+     *
+     * @param array<string> $changed
+     */
+    private function written(int $fd, HeldRooms $held, array $changed): void
+    {
+        $redis = $this->redis();
+
+        do {
+            [$rooms, $seen] = [$held->rooms, $held->seen];
+            $redis->inOneTrip(function (RedisCommands $redis) use ($fd, $rooms, $seen, $changed): void {
+                $redis->hSet($this->connKey($fd), 'rooms', json_encode($rooms, JSON_THROW_ON_ERROR));
+                $redis->hSet($this->connKey($fd), 'seen', json_encode($seen, JSON_THROW_ON_ERROR));
+
+                foreach ($changed as $room) {
+                    if (in_array($room, $rooms, true)) {
+                        $redis->hSet($this->roomKey($room), $this->member($fd), '1');
+                    } else {
+                        $redis->hDel($this->roomKey($room), $this->member($fd));
+                    }
+                }
+
+                $redis->sAdd($this->nodeConnsKey($this->nodeId), (string) $fd);
+            });
+        } while (!$held->isClosed && ($held->rooms !== $rooms || $held->seen !== $seen));
+
+        if ($held->isClosed) {
+            $this->takenOut($fd, $held, $changed);
+        }
+    }
+
+    /**
+     * @param array<string> $changed Those a change was on its way to, which its list may name no more
+     */
+    private function takenOut(int $fd, HeldRooms $held, array $changed = []): void
+    {
+        $this->redis()->inOneTrip(function (RedisCommands $redis) use ($fd, $held, $changed): void {
+            foreach (array_unique([...$held->rooms, ...$changed]) as $room) {
+                $redis->hDel($this->roomKey($room), $this->member($fd));
+            }
+
+            $redis->del($this->connKey($fd));
+            $redis->sRem($this->nodeConnsKey($this->nodeId), (string) $fd);
+        });
+    }
+
+    /**
+     * @param list<string> $rooms
+     */
+    private function forgetRooms(int $fd, array $rooms): void
+    {
         foreach ($rooms as $room) {
             unset($this->localRooms[$room][$fd]);
+
             if (($this->localRooms[$room] ?? []) === []) {
                 unset($this->localRooms[$room]);
             }
         }
-
-        $redis->inOneTrip(function (RedisCommands $redis) use ($connKey, $rooms, $member, $fd): void {
-            foreach ($rooms as $room) {
-                $redis->hDel($this->roomKey($room), $member);
-            }
-
-            $redis->del($connKey);
-            $redis->sRem($this->nodeConnsKey($this->nodeId), (string) $fd);
-        });
-        unset($this->localFds[$fd]);
     }
 
     public function broadcast(string $jsonFrame, array $rooms, array $exceptFds): void
@@ -531,6 +579,11 @@ final class RedisAdapter implements MultiNodeAdapter
         }
 
         $this->redis()->hSet($this->connKey($fd), 'presence', json_encode($presence, JSON_THROW_ON_ERROR));
+        $held = $this->held[$fd] ?? null;
+
+        if ($held === null || $held->isClosed) {
+            $this->redis()->del($this->connKey($fd));
+        }
     }
 
     public function presenceOf(int $fd): null|array
@@ -540,12 +593,12 @@ final class RedisAdapter implements MultiNodeAdapter
 
     public function seenIn(int $fd): array
     {
-        return $this->decodeStringList($this->redis()->hGet($this->connKey($fd), 'seen') ?? '');
+        return isset($this->held[$fd]) ? $this->held[$fd]->seen : [];
     }
 
     public function roomsOf(int $fd): array
     {
-        return $this->decodeStringList($this->redis()->hGet($this->connKey($fd), 'rooms') ?? '');
+        return isset($this->held[$fd]) ? $this->held[$fd]->rooms : [];
     }
 
     /**
