@@ -124,7 +124,7 @@ final class TagTest extends TestCase
     #[DataProvider('adapters')]
     public function everySocketOfABusyTagIsClosed(string $adapter): void
     {
-        $this->start($adapter);
+        $this->start($adapter, 4096);
 
         for ($fd = 1; $fd <= 500; $fd++) {
             $this->open($fd)->tag('guest', 'posts:p1');
@@ -198,7 +198,7 @@ final class TagTest extends TestCase
     public function theTableRefusesATagItHasNoRoomForRatherThanLoseOne(): void
     {
         $this->sender = new FakeSender();
-        $this->hub = new Hub(new TableAdapter($this->sender, tagsBytes: 150), $this->sender);
+        $this->hub = new Hub(new TableAdapter($this->sender, 64, 64, maxDepartures: 64, tagsBytes: 150), $this->sender);
         $socket = $this->open(1);
         $socket->tag('session', 'one');
         $socket->tag('session', 'two');
@@ -270,11 +270,11 @@ final class TagTest extends TestCase
         ];
     }
 
-    private function start(string $adapter): void
+    private function start(string $adapter, int $sockets = 64): void
     {
         $this->hub = new Hub(
             $adapter === 'table'
-                ? new TableAdapter($this->sender)
+                ? new TableAdapter($this->sender, $sockets, 64, maxDepartures: 64)
                 : new RedisAdapter(fn(): FakeRedis => $this->redis, $this->sender, 'nodeA'),
             $this->sender,
         );

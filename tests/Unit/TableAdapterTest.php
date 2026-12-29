@@ -26,7 +26,7 @@ final class TableAdapterTest extends TestCase
     protected function setUp(): void
     {
         $this->sender = new FakeSender();
-        $this->adapter = new TableAdapter($this->sender);
+        $this->adapter = new TableAdapter($this->sender, 64, 64, maxDepartures: 64);
     }
 
     #[Test]

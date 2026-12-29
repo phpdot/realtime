@@ -25,7 +25,7 @@ final class RowFrameTest extends TestCase
     public function aPageHearsTheCollectionTheActionTheIdTheCommitTimeAndTheRow(): void
     {
         $sender = new FakeSender();
-        $hub = new Hub(new TableAdapter($sender), $sender);
+        $hub = new Hub(new TableAdapter($sender, 64, 64, maxDepartures: 64), $sender);
         $hub->handleOpen(1, self::createStub(ServerRequestInterface::class));
         $hub->socket(1)?->subscribe('u:7');
         $row = new class {

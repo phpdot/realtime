@@ -235,7 +235,7 @@ final class PresenceTest extends TestCase
     {
         $this->hub = new Hub(
             $adapter === 'table'
-                ? new TableAdapter($this->sender)
+                ? new TableAdapter($this->sender, 64, 64, maxDepartures: 64)
                 : new RedisAdapter(fn(): FakeRedis => $this->redis, $this->sender, 'nodeA'),
             $this->sender,
         );

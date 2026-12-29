@@ -29,7 +29,7 @@ final class HubTest extends TestCase
     protected function setUp(): void
     {
         $this->sender = new FakeSender();
-        $this->hub = new Hub(new TableAdapter($this->sender), $this->sender);
+        $this->hub = new Hub(new TableAdapter($this->sender, 64, 64, maxDepartures: 64), $this->sender);
     }
 
     #[Test]

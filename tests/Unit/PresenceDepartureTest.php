@@ -346,7 +346,7 @@ final class PresenceDepartureTest extends TestCase
     #[Test]
     public function aDepartureATableCannotKeepIsToldAtOnce(): void
     {
-        $adapter = new TableAdapter($this->sender, maxDepartures: 1);
+        $adapter = new TableAdapter($this->sender, 64, 64, maxDepartures: 1);
         $hub = new Hub($adapter, $this->sender, new Wire(), 5, 'member');
         $this->hubs[] = $hub;
 
@@ -373,7 +373,7 @@ final class PresenceDepartureTest extends TestCase
     #[Test]
     public function aDepartureLeftByADeadWorkerIsNeverTakenForAReturn(): void
     {
-        $adapter = new TableAdapter($this->sender);
+        $adapter = new TableAdapter($this->sender, 64, 64, maxDepartures: 64);
         $adapter->depart(self::ROOM, 'person', 9, null, -120);
 
         self::assertFalse($adapter->returned(self::ROOM, 'person'));
@@ -440,7 +440,7 @@ final class PresenceDepartureTest extends TestCase
      */
     private function start(string $adapter, int $leaveSeconds = 5): array
     {
-        $table = new TableAdapter($this->sender);
+        $table = new TableAdapter($this->sender, 64, 64, maxDepartures: 64);
 
         foreach (['nodeA', 'nodeB'] as $node) {
             $this->hubs[] = new Hub(

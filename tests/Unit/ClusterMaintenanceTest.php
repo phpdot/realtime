@@ -46,7 +46,7 @@ final class ClusterMaintenanceTest extends TestCase
     #[Test]
     public function requiredIsFalseForASingleNodeAdapter(): void
     {
-        self::assertFalse((new ClusterMaintenance(new TableAdapter($this->sender)))->required());
+        self::assertFalse((new ClusterMaintenance(new TableAdapter($this->sender, 64, 64, maxDepartures: 64)))->required());
     }
 
     #[Test]
@@ -71,7 +71,7 @@ final class ClusterMaintenanceTest extends TestCase
     #[Test]
     public function heartbeatAndReapAreNoOpsForASingleNodeAdapter(): void
     {
-        $maintenance = new ClusterMaintenance(new TableAdapter($this->sender));
+        $maintenance = new ClusterMaintenance(new TableAdapter($this->sender, 64, 64, maxDepartures: 64));
 
         $maintenance->heartbeat(); // must not throw
         self::assertSame(0, $maintenance->reap());

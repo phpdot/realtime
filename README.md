@@ -21,7 +21,7 @@ so it never names a concrete server. A pluggable adapter backs membership and pr
 |---|---|
 | PHP | `>= 8.5` |
 | `ext-swoole` | `>= 6.2` |
-| `phpdot/contracts` | `^0.7` |
+| `phpdot/contracts` | `^0.8` |
 | `psr/container` | `^2.0` |
 | `psr/http-message` | `^2.0` |
 

@@ -5,7 +5,10 @@ parameters:
     level: max
     paths:
         - src
+        - tests
     scanFiles:
         - vendor/swoole/ide-helper/src/swoole/Swoole/Coroutine.php
         - vendor/swoole/ide-helper/src/swoole/Swoole/Table.php
         - vendor/swoole/ide-helper/src/swoole/Swoole/Timer.php
+        - vendor/swoole/ide-helper/src/swoole/Swoole/Timer/Iterator.php
+        - vendor/swoole/ide-helper/src/swoole_library/src/core/Coroutine/functions.php
