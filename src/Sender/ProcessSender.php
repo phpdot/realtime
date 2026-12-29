@@ -19,16 +19,23 @@ declare(strict_types=1);
 
 namespace PHPdot\Realtime\Sender;
 
+use Closure;
 use PHPdot\Container\Attribute\Binds;
 use PHPdot\Container\Attribute\Singleton;
 use PHPdot\Contracts\Server\ConnectionSenderInterface;
+use PHPdot\Realtime\Contract\ReceiveTimes;
 use PHPdot\Realtime\Wire;
 
 #[Singleton]
 #[Binds(ConnectionSenderInterface::class)]
-final class ProcessSender implements ConnectionSenderInterface
+final class ProcessSender implements ConnectionSenderInterface, ReceiveTimes
 {
     private ConnectionSenderInterface $sockets;
+
+    /**
+     * @var (Closure(int): (float|null))|null
+     */
+    private Closure|null $lastReceived = null;
 
     /**
      * @param Wire $wire The line's encoding
@@ -42,12 +49,20 @@ final class ProcessSender implements ConnectionSenderInterface
      * Gives this process the way to reach the sockets it holds.
      *
      * @param ConnectionSenderInterface $sockets
+     * @param (Closure(int): (float|null))|null $lastReceived When the last bytes came from a socket ({@see ReceiveTimes});
+     *                                                        without it only its messages show that a page is there
      *
      * @return void
      */
-    public function reach(ConnectionSenderInterface $sockets): void
+    public function reach(ConnectionSenderInterface $sockets, Closure|null $lastReceived = null): void
     {
         $this->sockets = $sockets;
+        $this->lastReceived = $lastReceived;
+    }
+
+    public function lastReceived(int $fd): float|null
+    {
+        return $this->lastReceived === null ? null : ($this->lastReceived)($fd);
     }
 
     /**
