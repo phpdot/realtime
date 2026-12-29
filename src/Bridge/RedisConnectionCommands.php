@@ -29,6 +29,7 @@ namespace PHPdot\Realtime\Bridge;
 use Closure;
 use PHPdot\Realtime\Contract\RedisCommands;
 use PHPdot\Redis\RedisConnection;
+use Throwable;
 
 final readonly class RedisConnectionCommands implements RedisCommands
 {
@@ -158,6 +159,24 @@ final readonly class RedisConnectionCommands implements RedisCommands
         $found = $this->redis()->get($key);
 
         return is_string($found) ? $found : null;
+    }
+
+    public function inOneTrip(Closure $write): void
+    {
+        $connection = ($this->connection)();
+        $one = new self(static fn(): RedisConnection => $connection);
+        $redis = $one->redis();
+        $redis->pipeline();
+
+        try {
+            $write($one);
+        } catch (Throwable $failed) {
+            $redis->discard();
+
+            throw $failed;
+        }
+
+        $redis->exec();
     }
 
     /**

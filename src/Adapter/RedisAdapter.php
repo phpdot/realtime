@@ -136,14 +136,17 @@ final class RedisAdapter implements MultiNodeAdapter
             $seenIn = array_values(array_unique([...$seenIn, ...$rooms]));
         }
 
-        $redis->hSet($connKey, 'rooms', json_encode($merged, JSON_THROW_ON_ERROR));
-        $redis->hSet($connKey, 'seen', json_encode($seenIn, JSON_THROW_ON_ERROR));
+        [$allRooms, $allSeen] = [json_encode($merged, JSON_THROW_ON_ERROR), json_encode($seenIn, JSON_THROW_ON_ERROR)];
+        $redis->inOneTrip(function (RedisCommands $redis) use ($connKey, $allRooms, $allSeen, $rooms, $member, $fd): void {
+            $redis->hSet($connKey, 'rooms', $allRooms);
+            $redis->hSet($connKey, 'seen', $allSeen);
 
-        foreach ($rooms as $room) {
-            $redis->hSet($this->roomKey($room), $member, '1');
-        }
+            foreach ($rooms as $room) {
+                $redis->hSet($this->roomKey($room), $member, '1');
+            }
 
-        $redis->sAdd($this->nodeConnsKey($this->nodeId), (string) $fd);
+            $redis->sAdd($this->nodeConnsKey($this->nodeId), (string) $fd);
+        });
 
         $this->localFds[$fd] = true;
         foreach ($rooms as $room) {
@@ -155,17 +158,19 @@ final class RedisAdapter implements MultiNodeAdapter
     {
         $redis = $this->redis();
         $member = $this->member($fd);
-
-        foreach ($rooms as $room) {
-            $redis->hDel($this->roomKey($room), $member);
-        }
-
         $connKey = $this->connKey($fd);
         $conn = $redis->hGetAll($connKey);
         $remaining = array_values(array_diff($this->decodeStringList($conn['rooms'] ?? ''), $rooms));
         $seenIn = array_values(array_diff($this->decodeStringList($conn['seen'] ?? ''), $rooms));
-        $redis->hSet($connKey, 'rooms', json_encode($remaining, JSON_THROW_ON_ERROR));
-        $redis->hSet($connKey, 'seen', json_encode($seenIn, JSON_THROW_ON_ERROR));
+        [$allRooms, $allSeen] = [json_encode($remaining, JSON_THROW_ON_ERROR), json_encode($seenIn, JSON_THROW_ON_ERROR)];
+        $redis->inOneTrip(function (RedisCommands $redis) use ($connKey, $allRooms, $allSeen, $rooms, $member): void {
+            foreach ($rooms as $room) {
+                $redis->hDel($this->roomKey($room), $member);
+            }
+
+            $redis->hSet($connKey, 'rooms', $allRooms);
+            $redis->hSet($connKey, 'seen', $allSeen);
+        });
 
         foreach ($rooms as $room) {
             unset($this->localRooms[$room][$fd]);
@@ -188,16 +193,23 @@ final class RedisAdapter implements MultiNodeAdapter
             return;
         }
 
-        foreach ($this->decodeStringList($conn['rooms'] ?? '') as $room) {
-            $redis->hDel($this->roomKey($room), $member);
+        $rooms = $this->decodeStringList($conn['rooms'] ?? '');
+
+        foreach ($rooms as $room) {
             unset($this->localRooms[$room][$fd]);
             if (($this->localRooms[$room] ?? []) === []) {
                 unset($this->localRooms[$room]);
             }
         }
 
-        $redis->del($connKey);
-        $redis->sRem($this->nodeConnsKey($this->nodeId), (string) $fd);
+        $redis->inOneTrip(function (RedisCommands $redis) use ($connKey, $rooms, $member, $fd): void {
+            foreach ($rooms as $room) {
+                $redis->hDel($this->roomKey($room), $member);
+            }
+
+            $redis->del($connKey);
+            $redis->sRem($this->nodeConnsKey($this->nodeId), (string) $fd);
+        });
         unset($this->localFds[$fd]);
     }
 
@@ -241,9 +253,13 @@ final class RedisAdapter implements MultiNodeAdapter
          * Written down for the reaper first: a node that dies before telling its departures leaves them behind, and
          * another tells them.
          */
-        $redis->hSet($this->untoldKey(), $this->untoldField($room, $field), json_encode(['due' => $due, 'presence' => $presence, 'room' => $room, 'field' => $field], JSON_THROW_ON_ERROR));
-        $redis->hSet($key, $field, json_encode(['due' => $due, 'presence' => $presence], JSON_THROW_ON_ERROR));
-        $redis->expire($key, $seconds + 60);
+        $untold = json_encode(['due' => $due, 'presence' => $presence, 'room' => $room, 'field' => $field], JSON_THROW_ON_ERROR);
+        $waiting = json_encode(['due' => $due, 'presence' => $presence], JSON_THROW_ON_ERROR);
+        $redis->inOneTrip(function (RedisCommands $redis) use ($key, $field, $room, $untold, $waiting, $seconds): void {
+            $redis->hSet($this->untoldKey(), $this->untoldField($room, $field), $untold);
+            $redis->hSet($key, $field, $waiting);
+            $redis->expire($key, $seconds + 60);
+        });
 
         return true;
     }

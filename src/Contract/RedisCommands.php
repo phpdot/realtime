@@ -18,6 +18,8 @@ declare(strict_types=1);
 
 namespace PHPdot\Realtime\Contract;
 
+use Closure;
+
 interface RedisCommands
 {
     /**
@@ -188,4 +190,14 @@ interface RedisCommands
      * @return void
      */
     public function expire(string $key, int $ttlSeconds): void;
+
+    /**
+     * Send what the closure writes in one trip, in the order it writes it: what answers nothing (`hSet`, `hDel`, `sAdd`,
+     * `sRem`, `del`, `expire`, `publish`, `setEx`), and nothing else. It is no transaction: another's command may come between.
+     *
+     * @param Closure(self): void $write
+     *
+     * @return void
+     */
+    public function inOneTrip(Closure $write): void;
 }

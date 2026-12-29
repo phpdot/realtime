@@ -13,6 +13,7 @@ namespace PHPdot\Realtime\Tests\Integration;
 
 use PHPdot\Realtime\Adapter\RedisAdapter;
 use PHPdot\Realtime\Bridge\RedisConnectionCommands;
+use PHPdot\Realtime\Contract\RedisCommands;
 use PHPdot\Realtime\Hub;
 use PHPdot\Realtime\Socket;
 use PHPdot\Realtime\Tests\Support\FakeSender;
@@ -23,6 +24,7 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
+use RuntimeException;
 use Throwable;
 
 #[Group('integration')]
@@ -31,6 +33,8 @@ final class LookTest extends TestCase
     private const string ROOM = 'workspace.w1';
 
     private RedisConnection $real;
+
+    private RedisConnection $lent;
 
     private string $prefix = '';
 
@@ -51,7 +55,7 @@ final class LookTest extends TestCase
         }
 
         $this->prefix = 'rt-look-' . bin2hex(random_bytes(6));
-        $lent = RedisConnection::lent($config, function (): RedisConnection {
+        $this->lent = $lent = RedisConnection::lent($config, function (): RedisConnection {
             $this->borrowed++;
 
             return $this->real;
@@ -72,6 +76,51 @@ final class LookTest extends TestCase
 
             $this->real->close();
         }
+    }
+
+    #[Test]
+    public function howeverManyRoomsALineEntersItIsOneTripToReadAndOneToWrite(): void
+    {
+        $lines = new RedisAdapter(fn(): RedisConnectionCommands => new RedisConnectionCommands(fn(): RedisConnection => $this->lent), new FakeSender(), 'node-b', $this->prefix);
+        $rooms = ['one', 'two', 'three', 'four', 'five'];
+        $this->borrowed = 0;
+
+        $lines->add(7, $rooms, true);
+        self::assertSame(2, $this->borrowed);
+        self::assertSame($rooms, $lines->roomsOf(7));
+        self::assertSame($rooms, $lines->seenIn(7));
+        self::assertSame(1, $lines->count(['three']));
+
+        $this->borrowed = 0;
+        $lines->del(7, ['two', 'three']);
+        self::assertSame(2, $this->borrowed);
+        self::assertSame(['one', 'four', 'five'], $lines->roomsOf(7));
+        self::assertSame(0, $lines->count(['three']));
+
+        $this->borrowed = 0;
+        $lines->delAll(7);
+        self::assertSame(2, $this->borrowed);
+        self::assertSame([], $lines->roomsOf(7));
+        self::assertSame(0, $lines->count(['one']));
+        self::assertSame([], $this->real->getClient()->keys($this->prefix . ':*node-b*'));
+    }
+
+    #[Test]
+    public function whatFailsWhileItIsWrittenSendsNothingAndLeavesNothingOpen(): void
+    {
+        $commands = new RedisConnectionCommands(fn(): RedisConnection => $this->lent);
+
+        try {
+            $commands->inOneTrip(function (RedisCommands $redis): void {
+                $redis->hSet($this->prefix . ':half', 'a', '1');
+
+                throw new RuntimeException('no');
+            });
+            self::fail('it went on');
+        } catch (RuntimeException) {
+        }
+
+        self::assertSame([], $commands->hGetAll($this->prefix . ':half'));
     }
 
     #[Test]

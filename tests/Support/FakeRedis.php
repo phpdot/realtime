@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PHPdot\Realtime\Tests\Support;
 
+use Closure;
 use PHPdot\Realtime\Contract\RedisCommands;
 
 /**
@@ -133,5 +134,10 @@ final class FakeRedis implements RedisCommands
     public function get(string $key): null|string
     {
         return $this->strings[$key] ?? null;
+    }
+
+    public function inOneTrip(Closure $write): void
+    {
+        $write($this);
     }
 }
