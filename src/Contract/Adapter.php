@@ -202,6 +202,17 @@ interface Adapter
     public function waitedFor(string $room): array;
 
     /**
+     * Whether somebody is in each of these rooms, on any node, and whom one room still waits for: all of it as it stood in one
+     * moment, so whoever closes or comes back meanwhile is found in the one or in the other.
+     *
+     * @param list<string> $rooms
+     * @param string $waiting The room whose departures are asked for
+     *
+     * @return array{list<bool>, array<string, array<mixed, mixed>|null>} In the order of the rooms, then as {@see self::waitedFor()} answers
+     */
+    public function look(array $rooms, string $waiting): array;
+
+    /**
      * Takes one waiting departure of this person in this room, from any node: they came back, so neither their
      * leaving nor their return is told.
      *

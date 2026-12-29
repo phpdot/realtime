@@ -204,6 +204,19 @@ final class Socket
     }
 
     /**
+     * Join as {@see self::join()} does, without being told who is here: for a room of many, whose people the application
+     * tells of where it names them ({@see Hub::whoIsHere()}).
+     *
+     * @param string $rooms
+     *
+     * @return void
+     */
+    public function appear(string ...$rooms): void
+    {
+        $this->hub->joinRooms($this->fd, array_values($rooms), false);
+    }
+
+    /**
      * Leave presence room(s). Triggers presence:left.
      *
      * @param string $rooms

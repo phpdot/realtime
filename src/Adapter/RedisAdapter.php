@@ -250,9 +250,26 @@ final class RedisAdapter implements MultiNodeAdapter
 
     public function waitedFor(string $room): array
     {
+        return self::waited($this->redis()->hGetAll($this->departuresKey($room)));
+    }
+
+    public function look(array $rooms, string $waiting): array
+    {
+        [$counts, $departures] = $this->redis()->hLenEach(array_map($this->roomKey(...), $rooms), $this->departuresKey($waiting));
+
+        return [array_map(static fn(int $count): bool => $count > 0, $counts), self::waited($departures)];
+    }
+
+    /**
+     * @param array<string, string> $departures As they are kept, by person and connection
+     *
+     * @return array<string, array<mixed, mixed>|null>
+     */
+    private static function waited(array $departures): array
+    {
         [$since, $waited] = [time() - self::TOLD_WITHIN, []];
 
-        foreach ($this->redis()->hGetAll($this->departuresKey($room)) as $field => $kept) {
+        foreach ($departures as $field => $kept) {
             $departure = self::departure($kept);
 
             if ($departure['due'] >= $since) {
@@ -763,7 +780,7 @@ final class RedisAdapter implements MultiNodeAdapter
                 }
 
                 $known[$person ?? ''] = true;
-                $this->broadcast(Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]), [$room], []);
+                $this->broadcast(Event::presence('left', $presence, $fd, $room), [$room], []);
             }
         }
     }
@@ -973,7 +990,7 @@ final class RedisAdapter implements MultiNodeAdapter
         }
 
         foreach ($left as $fd => $presence) {
-            $this->broadcast(Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]), [$room], []);
+            $this->broadcast(Event::presence('left', $presence, $fd, $room), [$room], []);
         }
     }
 

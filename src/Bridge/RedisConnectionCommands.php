@@ -85,6 +85,29 @@ final readonly class RedisConnectionCommands implements RedisCommands
         return is_int($count) ? $count : 0;
     }
 
+    public function hLenEach(array $keys, string $whole): array
+    {
+        $asked = $this->redis()->multi();
+
+        foreach ($keys as $key) {
+            $asked->hLen($key);
+        }
+
+        $asked->hGetAll($whole);
+        $answers = $asked->exec();
+        $answers = is_array($answers) ? array_values($answers) : [];
+        $departures = array_pop($answers);
+        $clean = [];
+
+        foreach (is_array($departures) ? $departures : [] as $field => $value) {
+            if (is_string($value)) {
+                $clean[(string) $field] = $value;
+            }
+        }
+
+        return [array_map(static fn(mixed $count): int => is_int($count) ? $count : 0, $answers), $clean];
+    }
+
     public function sAdd(string $key, string $member): void
     {
         $this->redis()->sAdd($key, $member);

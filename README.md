@@ -149,9 +149,23 @@ a room records only who is in it — so an update is what every room reads from 
 | The room hears | When | Data |
 |---|---|---|
 | `presence:here` | sent to the socket that joins: everyone else seen there, and whoever is [still waited for](#a-reload-is-not-a-departure) | `{members: [presence, …], room}` |
-| `presence:joined` | a socket joins | `{presence, fd, room}` |
-| `presence:updated` | a socket seen in the room changes what it shows | `{presence, fd, room}` |
-| `presence:left` | it leaves, closes, or its node dies | `{presence, fd, room}` |
+| `presence:joined` | a socket joins | `{presence, fd, room, at}` |
+| `presence:updated` | a socket seen in the room changes what it shows | `{presence, fd, room, at}` |
+| `presence:left` | it leaves, closes, or its node dies | `{presence, fd, room, at}` |
+
+`at` is the moment it is told, an instant in UTC to the microsecond: of two that reach a page in another order, the later one holds.
+
+A room of many should not hand everybody in it to each one who joins. `$socket->appear($room)` joins without `presence:here`: the
+socket is seen there, and the room hears of it as of any other. Who is here is then asked for those a page names, and for no more:
+
+```php
+$here = $hub->whoIsHere(['m1' => 'member.m1', 'm2' => 'member.m2'], 'workspace.w1');
+$here->people; // ['m1']: somebody is in the person's own room, or the room they are seen in still waits for them
+$here->at;     // the moment before it was looked: a coming or a going told since is later
+```
+
+It is one trip to Redis, whatever their number. A socket subscribes to its person's own room before it appears, so that one who
+comes back is never missing from both.
 
 `$hub->room($name)->members()` reads who is in a room, across nodes, with what each shows now.
 `TableAdapter` keeps `presenceBytes` (1024) per connection and refuses more.

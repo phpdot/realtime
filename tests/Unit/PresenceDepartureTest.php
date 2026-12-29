@@ -391,6 +391,47 @@ final class PresenceDepartureTest extends TestCase
         self::assertFalse($adapter->returned(self::ROOM, 'person'), 'taken once');
     }
 
+    #[Test]
+    #[DataProvider('adapters')]
+    public function whoAppearsIsSeenAndIsNotHandedEverybody(string $adapter): void
+    {
+        [$a, $b] = $this->start($adapter);
+        $this->visit($a, 1, 'm1');
+        $b->handleOpen(2, self::createStub(ServerRequestInterface::class));
+        $socket = $b->socket(2);
+        self::assertNotNull($socket);
+        $socket->presence(['member' => 'm2']);
+        $socket->appear(self::ROOM);
+
+        self::assertSame([['presence:joined', 2]], $this->heardBy(1));
+        self::assertNotContains('presence:here', array_column($this->sender->eventsTo(2), 'event'));
+
+        $b->handleClose(2);
+        $b->settleDepartures(INF);
+        self::assertSame(['m2'], $this->leftBy(1), 'and leaves as anybody');
+    }
+
+    #[Test]
+    #[DataProvider('adapters')]
+    public function onesOwnRoomOrTheWaitSaysWhoIsHere(string $adapter): void
+    {
+        [$a, $b] = $this->start($adapter);
+        $people = ['m1' => 'member.m1', 'm2' => 'member.m2', 'm3' => 'member.m3'];
+        $this->visit($a, 1, 'm1')->subscribe('member.m1');
+        $this->visit($b, 2, 'm2')->subscribe('member.m2');
+
+        $here = $a->whoIsHere($people, self::ROOM);
+        self::assertSame(['m1', 'm2'], $here->people);
+        self::assertMatchesRegularExpression('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/', $here->at);
+
+        $b->handleClose(2);
+        self::assertSame(['m1', 'm2'], $a->whoIsHere($people, self::ROOM)->people, 'closed a moment ago, and still waited for');
+
+        $b->settleDepartures(INF);
+        self::assertSame(['m1'], $a->whoIsHere($people, self::ROOM)->people);
+        self::assertSame([], $a->whoIsHere([], self::ROOM)->people);
+    }
+
     /**
      * Two hubs over one store: two workers sharing a table, or two nodes sharing Redis.
      *

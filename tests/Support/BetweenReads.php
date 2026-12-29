@@ -39,6 +39,11 @@ final class BetweenReads implements Adapter
         return $waited;
     }
 
+    public function look(array $rooms, string $waiting): array
+    {
+        return $this->adapter->look($rooms, $waiting);
+    }
+
     public function add(int $fd, array $rooms, bool $seen = false): void
     {
         $this->adapter->add($fd, $rooms, $seen);

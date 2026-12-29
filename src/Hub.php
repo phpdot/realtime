@@ -165,7 +165,7 @@ final class Hub
         foreach ($this->adapter->seenIn($fd) as $room) {
             if ($person === null) {
                 $this->adapter->broadcast(
-                    Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
+                    Event::presence('left', $presence, $fd, $room),
                     [$room],
                     [$fd],
                 );
@@ -178,7 +178,7 @@ final class Hub
              */
             if (!$this->adapter->depart($room, $person, $fd, $presence, $this->leaveSeconds)) {
                 $this->adapter->broadcast(
-                    Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
+                    Event::presence('left', $presence, $fd, $room),
                     [$room],
                     [$fd],
                 );
@@ -236,7 +236,7 @@ final class Hub
             }
 
             $this->adapter->broadcast(
-                Event::encode('presence:left', ['presence' => $departure['presence'], 'fd' => $departure['fd'], 'room' => $departure['room']]),
+                Event::presence('left', $departure['presence'], $departure['fd'], $departure['room']),
                 [$departure['room']],
                 [$departure['fd']],
             );
@@ -504,10 +504,11 @@ final class Hub
      *
      * @param int $fd
      * @param list<string> $rooms
+     * @param bool $told Whether it is told who is here
      *
      * @return void
      */
-    public function joinRooms(int $fd, array $rooms): void
+    public function joinRooms(int $fd, array $rooms, bool $told = true): void
     {
         $presence = $this->adapter->presenceOf($fd);
 
@@ -518,7 +519,10 @@ final class Hub
              * In the room before it is told who is here, so that nobody leaves it between the two unheard.
              */
             $this->adapter->add($fd, [$room], true);
-            $this->adapter->send($fd, Event::encode('presence:here', ['members' => $this->here($room, $fd, $person), 'room' => $room]));
+
+            if ($told) {
+                $this->adapter->send($fd, Event::encode('presence:here', ['members' => $this->here($room, $fd, $person), 'room' => $room]));
+            }
 
             /**
              * The person's socket that closed a moment ago is still waiting to be told gone: this is them coming back
@@ -529,11 +533,40 @@ final class Hub
             }
 
             $this->adapter->broadcast(
-                Event::encode('presence:joined', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
+                Event::presence('joined', $presence, $fd, $room),
                 [$room],
                 [$fd],
             );
         }
+    }
+
+    /**
+     * Which of these people are here: one of their own sockets is open, or the room they are seen in still waits for them. All
+     * of them are looked at in one moment and in one trip, however many they are.
+     *
+     * @param array<int|string, string> $people The room every socket of a person is in, by the value they are named with in their presence
+     * @param string $room The room they are seen in, whose departures wait
+     *
+     * @return Here Who is, and the moment before it was looked: what is told of a coming or a going since is later
+     */
+    public function whoIsHere(array $people, string $room): Here
+    {
+        $at = Event::now();
+
+        if ($people === []) {
+            return new Here($at, []);
+        }
+
+        [$occupied, $waited] = $this->adapter->look(array_values($people), $room);
+        $here = [];
+
+        foreach (array_map(strval(...), array_keys($people)) as $place => $person) {
+            if (($occupied[$place] ?? false) || array_key_exists($this->person([$this->personKey => $person]) ?? '', $waited)) {
+                $here[] = $person;
+            }
+        }
+
+        return new Here($at, $here);
     }
 
     /**
@@ -576,7 +609,7 @@ final class Hub
 
         foreach ($rooms as $room) {
             $this->adapter->broadcast(
-                Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
+                Event::presence('left', $presence, $fd, $room),
                 [$room],
                 [$fd],
             );
@@ -598,7 +631,7 @@ final class Hub
 
         foreach ($this->adapter->seenIn($fd) as $room) {
             $this->adapter->broadcast(
-                Event::encode('presence:updated', ['presence' => $presence, 'fd' => $fd, 'room' => $room]),
+                Event::presence('updated', $presence, $fd, $room),
                 [$room],
                 [$fd],
             );

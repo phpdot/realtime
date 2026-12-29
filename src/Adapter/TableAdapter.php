@@ -386,6 +386,17 @@ final class TableAdapter implements Adapter
         return $waited;
     }
 
+    public function look(array $rooms, string $waiting): array
+    {
+        /**
+         * Each is asked by itself here, so whom the room waits for is asked on both sides of it.
+         */
+        $before = $this->waitedFor($waiting);
+        $occupied = array_map(fn(string $room): bool => $this->count([$room]) > 0, $rooms);
+
+        return [$occupied, $before + $this->waitedFor($waiting)];
+    }
+
     public function returned(string $room, string $person): bool
     {
         [$room, $now] = [sha1($room), time()];
@@ -449,7 +460,7 @@ final class TableAdapter implements Adapter
         }
 
         foreach ($left as $fd => $presence) {
-            $this->broadcast(Event::encode('presence:left', ['presence' => $presence, 'fd' => $fd, 'room' => $room]), [$room], []);
+            $this->broadcast(Event::presence('left', $presence, $fd, $room), [$room], []);
         }
     }
 

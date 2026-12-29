@@ -273,7 +273,7 @@ final class PresenceTest extends TestCase
     {
         $this->relayAll();
 
-        return array_map(static fn(array $event): array => [$event['event'], $event['data']], $this->sender->eventsTo($fd));
+        return array_map(static fn(array $event): array => [$event['event'], self::told($event['event'], $event['data'])], $this->sender->eventsTo($fd));
     }
 
     /**
@@ -284,5 +284,22 @@ final class PresenceTest extends TestCase
         $heard = $this->heardBy($fd);
 
         return $heard === [] ? [] : $heard[array_key_last($heard)];
+    }
+
+    /**
+     * The moment each coming, going and change is told with is an instant; what is compared is the rest.
+     *
+     * @param mixed $data
+     */
+    private static function told(string $event, mixed $data): mixed
+    {
+        if (in_array($event, ['presence:joined', 'presence:left', 'presence:updated'], true)) {
+            self::assertIsArray($data);
+            self::assertIsString($data['at'] ?? null);
+            self::assertMatchesRegularExpression('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/', $data['at']);
+            unset($data['at']);
+        }
+
+        return $data;
     }
 }

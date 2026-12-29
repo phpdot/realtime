@@ -15,6 +15,9 @@ declare(strict_types=1);
 
 namespace PHPdot\Realtime;
 
+use DateTimeImmutable;
+use DateTimeZone;
+
 final class Event
 {
     /**
@@ -66,5 +69,25 @@ final class Event
             'data' => $decoded['data'] ?? null,
             'ack' => is_int($ack) ? $ack : null,
         ];
+    }
+
+    /**
+     * What a room is told of one socket seen in it, with the moment it is told: of two that reach a page in another order, the
+     * later one holds.
+     *
+     * @param 'joined'|'left'|'updated' $what
+     * @param array<mixed, mixed>|null $presence
+     */
+    public static function presence(string $what, null|array $presence, int $fd, string $room): string
+    {
+        return self::encode('presence:' . $what, ['presence' => $presence, 'fd' => $fd, 'room' => $room, 'at' => self::now()]);
+    }
+
+    /**
+     * This moment as an instant in UTC, to the microsecond.
+     */
+    public static function now(): string
+    {
+        return new DateTimeImmutable('now', new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z');
     }
 }

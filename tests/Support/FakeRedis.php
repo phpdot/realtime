@@ -70,6 +70,11 @@ final class FakeRedis implements RedisCommands
         return count($this->hashes[$key] ?? []);
     }
 
+    public function hLenEach(array $keys, string $whole): array
+    {
+        return [array_map($this->hLen(...), $keys), $this->hGetAll($whole)];
+    }
+
     public function sAdd(string $key, string $member): void
     {
         $set = $this->sets[$key] ?? [];

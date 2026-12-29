@@ -70,6 +70,17 @@ interface RedisCommands
     public function hLen(string $key): int;
 
     /**
+     * How many fields each of these HASHes has, and every field of one more: in one transaction, so in one trip and as they all
+     * stood in one moment.
+     *
+     * @param list<string> $keys
+     * @param string $whole
+     *
+     * @return array{list<int>, array<string, string>}
+     */
+    public function hLenEach(array $keys, string $whole): array;
+
+    /**
      * Add a member to a SET.
      *
      * @param string $member
