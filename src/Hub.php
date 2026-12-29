@@ -243,8 +243,11 @@ final class Hub
         $this->leaving[$fd] = true;
 
         try {
-            foreach (array_filter($this->adapter->seenIn($fd), static fn(string $room): bool => !isset($told[$room])) as $room) {
-                $this->tellLeft($fd, $room);
+            $rooms = array_filter($this->adapter->seenIn($fd), static fn(string $room): bool => !isset($told[$room]));
+            $presence = $rooms === [] ? null : $this->adapter->presenceOf($fd);
+
+            foreach ($rooms as $room) {
+                $this->tellLeft($fd, $presence, $room);
                 $told[$room] = true;
             }
 
@@ -258,9 +261,11 @@ final class Hub
         }
     }
 
-    private function tellLeft(int $fd, string $room): void
+    /**
+     * @param array<mixed, mixed>|null $presence
+     */
+    private function tellLeft(int $fd, null|array $presence, string $room): void
     {
-        $presence = $this->adapter->presenceOf($fd);
         $person = $this->person($presence);
 
         /**
@@ -603,7 +608,7 @@ final class Hub
             /**
              * It closed while the store was asked: entered now, it would stay there.
              */
-            if (($this->sockets[$fd] ?? null) !== $socket) {
+            if ($this->socket($fd) !== $socket) {
                 return;
             }
 

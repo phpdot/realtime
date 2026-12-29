@@ -288,6 +288,17 @@ final class HubTest extends TestCase
     }
 
     #[Test]
+    public function aSocketThatClosesWhileItJoinsRoomsIsInNoneOfThem(): void
+    {
+        [$hub, $redis] = $this->overRedis();
+        $hub->handleOpen(1, self::createStub(ServerRequestInterface::class));
+        $redis->onTheWay = static fn() => $hub->handleClose(1);
+        $hub->joinRooms(1, ['one', 'two'], false);
+
+        self::assertSame([], array_filter([...$redis->hashes, ...$redis->sets]));
+    }
+
+    #[Test]
     public function aSocketUnderTheNumberOfOneTheStoreStillHoldsIsItsOwn(): void
     {
         [$hub, $redis] = $this->overRedis();
