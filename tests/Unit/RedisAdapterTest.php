@@ -313,9 +313,10 @@ final class RedisAdapterTest extends TestCase
     #[Test]
     public function whoIsPutOutOfARoomHearsItNoMoreThoughTheStoreFailsForAnotherOfThem(): void
     {
-        $evict = (string) json_encode(['node' => 'nodeB', 'kind' => 'evict', 'rooms' => ['room'], 'tag' => null]);
+        $evict = (string) json_encode(['node' => 'nodeB', 'kind' => 'evict', 'rooms' => ['room', 'other'], 'tag' => null]);
         $this->adapter->add(1, ['room']);
         $this->adapter->add(2, ['room']);
+        $this->adapter->add(4, ['other']);
         $this->redis->onTheWay = static fn() => throw new RuntimeException('away');
 
         try {
@@ -324,9 +325,10 @@ final class RedisAdapterTest extends TestCase
         } catch (RuntimeException) {
         }
 
-        $this->adapter->deliver((string) json_encode(['node' => 'nodeB', 'rooms' => ['room'], 'except' => [], 'frame' => 'FRAME']));
+        $this->adapter->deliver((string) json_encode(['node' => 'nodeB', 'rooms' => ['room', 'other'], 'except' => [], 'frame' => 'FRAME']));
         self::assertSame([], $this->sender->sent);
-        self::assertSame([[], []], [$this->adapter->roomsOf(1), $this->adapter->roomsOf(2)]);
+        self::assertSame([[], [], []], [$this->adapter->roomsOf(1), $this->adapter->roomsOf(2), $this->adapter->roomsOf(4)]);
+        self::assertSame(0, $this->adapter->count(['other']), 'the failure for one room keeps nobody in another');
         self::assertSame(1, $this->adapter->count(['room']), 'the store has it for the first still');
         $this->adapter->delAll(1);
         self::assertSame(0, $this->adapter->count(['room']), 'its close takes it out');

@@ -103,8 +103,22 @@ final class FakeRedis implements RedisCommands
         unset($this->hashes[$key], $this->sets[$key], $this->strings[$key]);
     }
 
+    /**
+     * Runs once, in place of the next publish going well.
+     *
+     * @var Closure(): mixed|null
+     */
+    public Closure|null $onPublish = null;
+
     public function publish(string $channel, string $message): void
     {
+        $meanwhile = $this->onPublish;
+        $this->onPublish = null;
+
+        if ($meanwhile !== null) {
+            $meanwhile();
+        }
+
         $this->published[] = ['channel' => $channel, 'message' => $message];
     }
 

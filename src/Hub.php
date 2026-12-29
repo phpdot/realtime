@@ -54,7 +54,7 @@ final class Hub
     /**
      * Departures this worker recorded and will tell when their wait is over.
      *
-     * @var list<array{room: string, person: string, fd: int, presence: array<mixed, mixed>|null, due: float}>
+     * @var list<array{room: string, person: string, fd: int, presence: array<mixed, mixed>|null, due: float, taken?: true}>
      */
     private array $departures = [];
 
@@ -309,27 +309,54 @@ final class Hub
         $this->departures = $waiting;
         $told = 0;
 
-        foreach ($due as $departure) {
-            if (!$this->adapter->departed($departure['room'], $departure['person'], $departure['fd'])) {
-                continue;
+        while ($due !== []) {
+            try {
+                $told += $this->settled($due[0]) ? 1 : 0;
+            } catch (Throwable $failure) {
+                /**
+                 * The next round goes on from here: this one and those after it are told then.
+                 */
+                array_push($this->departures, ...$due);
+
+                throw $failure;
             }
 
-            /**
-             * The person is still in the room on another socket (a second tab): they have not left it.
-             */
-            if ($this->stillHere($departure['room'], $departure['person'])) {
-                continue;
-            }
-
-            $this->adapter->broadcast(
-                Event::presence('left', $departure['presence'], $departure['fd'], $departure['room']),
-                [$departure['room']],
-                [$departure['fd']],
-            );
-            $told++;
+            array_shift($due);
         }
 
         return $told;
+    }
+
+    /**
+     * @param array{room: string, person: string, fd: int, presence: array<mixed, mixed>|null, due: float, taken?: true} $departure
+     *
+     * @return bool Whether the room was told
+     */
+    private function settled(array &$departure): bool
+    {
+        if (!isset($departure['taken']) && !$this->adapter->departed($departure['room'], $departure['person'], $departure['fd'])) {
+            return false;
+        }
+
+        /**
+         * Nobody else tells it from here on, so it is not asked for again after a failure.
+         */
+        $departure['taken'] = true;
+
+        /**
+         * The person is still in the room on another socket (a second tab): they have not left it.
+         */
+        if ($this->stillHere($departure['room'], $departure['person'])) {
+            return false;
+        }
+
+        $this->adapter->broadcast(
+            Event::presence('left', $departure['presence'], $departure['fd'], $departure['room']),
+            [$departure['room']],
+            [$departure['fd']],
+        );
+
+        return true;
     }
 
     /**
@@ -702,7 +729,8 @@ final class Hub
     }
 
     /**
-     * Leave rooms the socket was seen in; each is told it left.
+     * Leave rooms the socket was seen in; each is told it left. It is out of all of them before any is told, so none
+     * keeps it because another could not be told.
      *
      * @param int $fd
      * @param list<string> $rooms
@@ -711,7 +739,11 @@ final class Hub
      */
     public function leaveRooms(int $fd, array $rooms): void
     {
-        $presence = $this->adapter->presenceOf($fd);
+        try {
+            $presence = $this->adapter->presenceOf($fd);
+        } finally {
+            $this->adapter->del($fd, $rooms);
+        }
 
         foreach ($rooms as $room) {
             $this->adapter->broadcast(
@@ -719,7 +751,6 @@ final class Hub
                 [$room],
                 [$fd],
             );
-            $this->adapter->del($fd, [$room]);
         }
     }
 

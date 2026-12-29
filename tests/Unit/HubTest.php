@@ -10,6 +10,7 @@ use PHPdot\Realtime\Hub;
 use PHPdot\Realtime\Socket;
 use PHPdot\Realtime\Tests\Support\FakeRedis;
 use PHPdot\Realtime\Tests\Support\FakeSender;
+use PHPdot\Realtime\Wire;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
@@ -296,6 +297,52 @@ final class HubTest extends TestCase
         $hub->joinRooms(1, ['one', 'two'], false);
 
         self::assertSame([], array_filter([...$redis->hashes, ...$redis->sets]));
+    }
+
+    #[Test]
+    public function aSocketThatLeavesIsOutOfEveryRoomThoughOneCannotBeTold(): void
+    {
+        [$hub, $redis] = $this->overRedis();
+        $hub->handleOpen(1, self::createStub(ServerRequestInterface::class));
+        $hub->joinRooms(1, ['one', 'two'], false);
+        $redis->onPublish = static fn() => throw new RuntimeException('away');
+
+        try {
+            $hub->leaveRooms(1, ['one', 'two']);
+            self::fail('it failed');
+        } catch (RuntimeException) {
+        }
+
+        self::assertSame([0, 0], [$redis->hLen('rt:room:one'), $redis->hLen('rt:room:two')]);
+    }
+
+    #[Test]
+    public function aDepartureThatCouldNotBeToldIsToldInTheNextRoundAndOnce(): void
+    {
+        $redis = new FakeRedis();
+        $hub = new Hub(new RedisAdapter(static fn(): FakeRedis => $redis, $this->sender, 'nodeA', personKey: 'member'), $this->sender, new Wire(), 5, 'member');
+        $told = static fn(): int => count(array_filter($redis->published, static fn(array $one): bool => str_contains($one['message'], 'presence:left')));
+
+        foreach ([1 => 'ada', 2 => 'bob'] as $fd => $member) {
+            $hub->handleOpen($fd, self::createStub(ServerRequestInterface::class));
+            $hub->show($fd, ['member' => $member]);
+            $hub->joinRooms($fd, ['room'], false);
+            $hub->handleClose($fd);
+        }
+
+        $later = microtime(true) + 60;
+        $redis->onPublish = static fn() => throw new RuntimeException('away');
+
+        try {
+            $hub->settleDepartures($later);
+            self::fail('it failed');
+        } catch (RuntimeException) {
+        }
+
+        self::assertSame(0, $told());
+        self::assertSame(2, $hub->settleDepartures($later));
+        self::assertSame(0, $hub->settleDepartures($later));
+        self::assertSame(2, $told());
     }
 
     #[Test]

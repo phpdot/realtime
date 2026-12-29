@@ -167,18 +167,23 @@ final class RedisAdapter implements MultiNodeAdapter
             return;
         }
 
+        $this->letGo($fd, $held, $rooms);
+        $this->written($fd, $held, $rooms);
+        $held->left = array_values(array_diff($held->left, $rooms));
+    }
+
+    /**
+     * Out of these rooms from here on, before the store is told: until it was, it may have the socket there still, and the
+     * socket's close takes it out.
+     *
+     * @param list<string> $rooms
+     */
+    private function letGo(int $fd, HeldRooms $held, array $rooms): void
+    {
         $this->forgetRooms($fd, $rooms);
-        $left = array_values(array_intersect($held->rooms, $rooms));
+        $held->left = array_values(array_unique([...$held->left, ...array_intersect($held->rooms, $rooms)]));
         $held->rooms = array_values(array_diff($held->rooms, $rooms));
         $held->seen = array_values(array_diff($held->seen, $rooms));
-
-        try {
-            $this->written($fd, $held, $rooms);
-        } catch (Throwable $failure) {
-            $held->left = array_values(array_unique([...$held->left, ...$left]));
-
-            throw $failure;
-        }
     }
 
     public function delAll(int $fd): void
@@ -491,9 +496,7 @@ final class RedisAdapter implements MultiNodeAdapter
             $tag = $decoded['tag'] ?? null;
 
             if ($tag === null || is_string($tag)) {
-                foreach ($this->stringListFrom($decoded['rooms'] ?? []) as $room) {
-                    $this->evictLocal($room, $tag);
-                }
+                $this->evictLocal($this->stringListFrom($decoded['rooms'] ?? []), $tag);
             }
 
             return;
@@ -504,8 +507,21 @@ final class RedisAdapter implements MultiNodeAdapter
             $name = $decoded['name'] ?? null;
 
             if (is_string($what) && is_string($name)) {
+                $failed = null;
+
+                /**
+                 * One that fails keeps nobody else from hearing it.
+                 */
                 foreach ($this->told as [$heard]) {
-                    $heard($what, $name);
+                    try {
+                        $heard($what, $name);
+                    } catch (Throwable $failure) {
+                        $failed ??= $failure;
+                    }
+                }
+
+                if ($failed !== null) {
+                    throw $failed;
                 }
             }
 
@@ -1039,48 +1055,55 @@ final class RedisAdapter implements MultiNodeAdapter
     }
 
     /**
-     * Takes this worker's connections out of a room: all, or those carrying a tag. When only
-     * some leave, the room is told for each that was seen there.
+     * Puts this worker's sockets out of these rooms, all of them or those of a tag; whoever was seen in one by a tag's
+     * eviction is told gone there. Every one is out of every room before the store is asked anything, so none of them
+     * hears a room on because the store failed for another; what failed is thrown once all were tried.
      *
-     * @param string $room
-     * @param string|null $tag
-     *
-     * @return void
+     * @param list<string> $rooms
      */
-    private function evictLocal(string $room, null|string $tag): void
+    private function evictLocal(array $rooms, null|string $tag): void
     {
-        /**
-         * Those on their way in as well. None of them hears it from here on, whatever the store then answers.
-         */
-        $out = array_keys(array_filter(
-            $this->held,
-            fn(HeldRooms $held, int $fd): bool => in_array($room, $held->rooms, true) && ($tag === null || isset($this->localTags[$tag][$fd])),
-            ARRAY_FILTER_USE_BOTH,
-        ));
-        $left = [];
-        $failed = null;
+        $out = [];
 
-        foreach ($out as $fd) {
-            $this->forgetRooms($fd, [$room]);
+        foreach ($this->held as $fd => $held) {
+            $of = array_values(array_intersect($held->rooms, $rooms));
+
+            if ($held->isClosed || $of === [] || ($tag !== null && !isset($this->localTags[$tag][$fd]))) {
+                continue;
+            }
+
+            $out[$fd] = [$held, $of, $tag === null ? [] : array_intersect($held->seen, $of)];
+            $this->letGo($fd, $held, $of);
         }
 
-        foreach ($out as $fd) {
+        $failed = null;
+        $tried = static function (Closure $work) use (&$failed): void {
             try {
-                if ($tag !== null && in_array($room, $this->seenIn($fd), true)) {
-                    $left[$fd] = $this->presenceOf($fd);
-                }
-
-                $this->del($fd, [$room]);
+                $work();
             } catch (Throwable $failure) {
                 $failed ??= $failure;
             }
+        };
+
+        foreach ($out as $fd => [$held, $of, $seen]) {
+            $presence = null;
+            $isRead = false;
+
+            if ($seen !== []) {
+                $tried(function () use ($fd, &$presence, &$isRead): void {
+                    $presence = $this->presenceOf($fd);
+                    $isRead = true;
+                });
+            }
+
+            $tried(fn() => $this->written($fd, $held, $of));
+
+            foreach ($isRead ? $seen : [] as $room) {
+                $tried(fn() => $this->broadcast(Event::presence('left', $presence, $fd, $room), [$room], []));
+            }
         }
 
-        foreach ($left as $fd => $presence) {
-            $this->broadcast(Event::presence('left', $presence, $fd, $room), [$room], []);
-        }
-
-        if ($failed !== null) {
+        if ($failed instanceof Throwable) {
             throw $failed;
         }
     }
