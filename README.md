@@ -269,6 +269,21 @@ dedicated connection, and `Maintenance\ClusterMaintenance` heartbeats each node 
 of dead peers so leaked rooms and presence are reclaimed automatically. A node registers as it starts, so one
 that ends a moment later is reclaimed like any other.
 
+### What a worker holds
+
+`WorkerMemoryInterface` (of `phpdot/contracts`) holds what is the same for everybody and changes seldom, from one
+request to the next, and lets go of it in every worker of every server at once:
+
+```php
+$languages = $memory->get('languages', fn(): array => $this->read());   // read once by each worker
+$memory->forget('languages');                                           // by whoever hears that they changed
+```
+
+It speaks on the line the broadcasts are relayed on. Redis tells nobody that a message was not heard, so a worker holds
+a thing only while its own word comes back on that line, asked for every half a minute; a line that broke has everything
+read again. With the table adapter, or in a command, nothing is held and every `get()` reads. Never for who asks or for
+what they may do.
+
 ## Architecture
 
 Application and transport callbacks drive the `Hub`, which resolves `Socket`s and fans events out through

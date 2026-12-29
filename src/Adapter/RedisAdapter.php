@@ -59,6 +59,15 @@ final class RedisAdapter implements MultiNodeAdapter
      */
     private const string KIND_EVICT = 'evict';
 
+    private const string KIND_TOLD = 'told';
+
+    /**
+     * Who in this worker hears what is told to the workers themselves, and who hears that the line broke.
+     *
+     * @var list<array{Closure(string, string): void, Closure(): void}>
+     */
+    private array $told = [];
+
     /**
      * The tags of THIS worker's connections, by tag. Kept in memory only.
      *
@@ -315,6 +324,38 @@ final class RedisAdapter implements MultiNodeAdapter
     }
 
     /**
+     * Tells every worker of every server something about itself, never its sockets.
+     */
+    public function tell(string $what, string $name): void
+    {
+        $this->redis()->publish($this->broadcastChannel(), json_encode([
+            'node' => $this->nodeId,
+            'kind' => self::KIND_TOLD,
+            'what' => $what,
+            'name' => $name,
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @param Closure(string, string): void $heard Given what was told and of what
+     * @param Closure(): void $broken The line broke: what was told since is lost
+     */
+    public function onTold(Closure $heard, Closure $broken): void
+    {
+        $this->told[] = [$heard, $broken];
+    }
+
+    /**
+     * Called by {@see RedisSubscriber} when its subscription ended, before it subscribes again.
+     */
+    public function broken(): void
+    {
+        foreach ($this->told as [, $broken]) {
+            $broken();
+        }
+    }
+
+    /**
      * The pub/sub channel the broadcast relay publishes to and {@see RedisSubscriber} listens on.
      *
      * @return string
@@ -366,6 +407,19 @@ final class RedisAdapter implements MultiNodeAdapter
             if ($tag === null || is_string($tag)) {
                 foreach ($this->stringListFrom($decoded['rooms'] ?? []) as $room) {
                     $this->evictLocal($room, $tag);
+                }
+            }
+
+            return;
+        }
+
+        if (($decoded['kind'] ?? null) === self::KIND_TOLD) {
+            $what = $decoded['what'] ?? null;
+            $name = $decoded['name'] ?? null;
+
+            if (is_string($what) && is_string($name)) {
+                foreach ($this->told as [$heard]) {
+                    $heard($what, $name);
                 }
             }
 

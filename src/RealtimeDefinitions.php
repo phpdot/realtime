@@ -18,6 +18,7 @@ use PHPdot\Contracts\Config\ConfigurationInterface;
 use PHPdot\Contracts\Package\Definitions;
 use PHPdot\Contracts\Package\DefinitionsProviderInterface;
 use PHPdot\Contracts\Package\ManifestInterface;
+use PHPdot\Contracts\Server\WorkerMemoryInterface;
 use PHPdot\Realtime\Adapter\RedisAdapter;
 use PHPdot\Realtime\Adapter\RedisSubscriber;
 use PHPdot\Realtime\Adapter\TableAdapter;
@@ -59,6 +60,10 @@ final class RealtimeDefinitions implements DefinitionsProviderInterface
                 Wired::from($c, Wire::class),
                 $realtime->presenceLeaveSeconds,
                 $realtime->presencePerson,
+            )),
+            WorkerMemoryInterface::class => singleton(static fn(ContainerInterface $c): WorkerMemoryInterface => new WorkerMemory(
+                $realtime->adapter === 'redis' ? Wired::from($c, RedisAdapter::class) : null,
+                static fn(): float => hrtime(true) / 1e9,
             )),
             ClusterMaintenance::class => singleton(static fn(ContainerInterface $c): ClusterMaintenance => new ClusterMaintenance(
                 Wired::from($c, Adapter::class),

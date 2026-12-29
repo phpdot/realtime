@@ -72,6 +72,8 @@ final class RedisSubscriber
             } catch (Throwable) {
             }
 
+            $this->adapter->broken();
+
             if ($this->stopped) {
                 break;
             }
