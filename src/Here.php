@@ -21,4 +21,12 @@ final readonly class Here
         public string $at,
         public array $people,
     ) {}
+
+    /**
+     * Whether this one is, by the value they were asked about with.
+     */
+    public function has(string $person): bool
+    {
+        return in_array($person, $this->people, true);
+    }
 }

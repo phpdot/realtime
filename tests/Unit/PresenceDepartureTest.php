@@ -422,6 +422,7 @@ final class PresenceDepartureTest extends TestCase
 
         $here = $a->whoIsHere($people, self::ROOM);
         self::assertSame(['m1', 'm2'], $here->people);
+        self::assertSame([true, false], [$here->has('m2'), $here->has('m3')]);
         self::assertMatchesRegularExpression('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/', $here->at);
 
         $b->handleClose(2);
